@@ -1,0 +1,410 @@
+diff --git a/debug_immediate.py b/debug_immediate.py
+new file mode 100644
+index 0000000000..803913a63e
+--- /dev/null
++++ b/debug_immediate.py
+@@ -0,0 +1,24 @@
++import numpy as np
++import matplotlib.pyplot as plt
++
++y = np.linspace(1000e2, 1, 100)
++x = np.exp(-np.linspace(0, 1, y.size))
++
++print("Original y range:", y.min(), y.max())
++
++for yscale in ('linear', 'log'):
++    print(f"\n=== {yscale} scale ===")
++    fig, ax = plt.subplots()
++    ax.plot(x, y)
++    ax.set_yscale(yscale)
++    
++    print("Before set_ylim:", ax.get_ylim())
++    
++    # Set inverted limits and check immediately
++    ax.set_ylim(y.max(), y.min())
++    print("Immediately after set_ylim:", ax.get_ylim())
++    
++    # Check the raw viewLim values
++    print("Raw viewLim.intervaly:", ax.viewLim.intervaly)
++    
++    plt.close()
+diff --git a/debug_issue.py b/debug_issue.py
+new file mode 100644
+index 0000000000..608cc870ed
+--- /dev/null
++++ b/debug_issue.py
+@@ -0,0 +1,22 @@
++import numpy as np
++import matplotlib.pyplot as plt
++
++y = np.linspace(1000e2, 1, 100)
++x = np.exp(-np.linspace(0, 1, y.size))
++
++print("Original y range:", y.min(), y.max())
++
++for yscale in ('linear', 'log'):
++    print(f"\n=== {yscale} scale ===")
++    fig, ax = plt.subplots()
++    ax.plot(x, y)
++    ax.set_yscale(yscale)
++    
++    print("Before set_ylim:", ax.get_ylim())
++    
++    # Set inverted limits
++    ax.set_ylim(y.max(), y.min())
++    
++    print("After set_ylim:", ax.get_ylim())
++    
++    plt.close()
+diff --git a/debug_limit_range.py b/debug_limit_range.py
+new file mode 100644
+index 0000000000..4cfe78b3ab
+--- /dev/null
++++ b/debug_limit_range.py
+@@ -0,0 +1,29 @@
++import numpy as np
++import matplotlib.pyplot as plt
++
++y = np.linspace(1000e2, 1, 100)
++x = np.exp(-np.linspace(0, 1, y.size))
++
++print("Original y range:", y.min(), y.max())
++
++for yscale in ('linear', 'log'):
++    print(f"\n=== {yscale} scale ===")
++    fig, ax = plt.subplots()
++    ax.plot(x, y)
++    ax.set_yscale(yscale)
++    
++    print("Before set_ylim:", ax.get_ylim())
++    
++    # Test what limit_range_for_scale does
++    bottom, top = y.max(), y.min()
++    print(f"Input to limit_range_for_scale: bottom={bottom}, top={top}")
++    
++    limited_bottom, limited_top = ax.yaxis.limit_range_for_scale(bottom, top)
++    print(f"Output from limit_range_for_scale: bottom={limited_bottom}, top={limited_top}")
++    
++    # Set inverted limits
++    ax.set_ylim(y.max(), y.min())
++    
++    print("After set_ylim:", ax.get_ylim())
++    
++    plt.close()
+diff --git a/isolate_issue.py b/isolate_issue.py
+new file mode 100644
+index 0000000000..439511ac46
+--- /dev/null
++++ b/isolate_issue.py
+@@ -0,0 +1,64 @@
++import numpy as np
++import matplotlib.pyplot as plt
++
++y = np.linspace(1000e2, 1, 100)
++x = np.exp(-np.linspace(0, 1, y.size))
++
++print("Original y range:", y.min(), y.max())
++
++# Test log scale
++print("\n=== log scale ===")
++fig, ax = plt.subplots()
++ax.plot(x, y)
++ax.set_yscale('log')
++
++print("Before set_ylim:", ax.get_ylim())
++
++# Manually step through what set_ylim does
++bottom, top = y.max(), y.min()
++print(f"Initial bottom, top: {bottom}, {top}")
++
++# Process units
++ax._process_unit_info(ydata=(bottom, top))
++bottom = ax._validate_converted_limits(bottom, ax.convert_yunits)
++top = ax._validate_converted_limits(top, ax.convert_yunits)
++print(f"After unit processing: {bottom}, {top}")
++
++# Get old limits
++old_bottom, old_top = ax.get_ylim()
++print(f"Old limits: {old_bottom}, {old_top}")
++
++# Handle None values
++if bottom is None:
++    bottom = old_bottom
++if top is None:
++    top = old_top
++print(f"After None handling: {bottom}, {top}")
++
++# Log scale validation
++if ax.get_yscale() == 'log':
++    if bottom <= 0:
++        print("bottom <= 0, would be ignored")
++    if top <= 0:
++        print("top <= 0, would be ignored")
++print(f"After log validation: {bottom}, {top}")
++
++# Handle equal limits
++if bottom == top:
++    print("bottom == top, would expand")
++print(f"After equal limits check: {bottom}, {top}")
++
++# Non-singular check
++bottom, top = ax.yaxis.get_major_locator().nonsingular(bottom, top)
++print(f"After nonsingular check: {bottom}, {top}")
++
++# THIS IS THE KEY STEP - limit_range_for_scale
++bottom, top = ax.yaxis.limit_range_for_scale(bottom, top)
++print(f"After limit_range_for_scale: {bottom}, {top}")
++
++# Set the viewLim
++ax.viewLim.intervaly = (bottom, top)
++print(f"After setting viewLim: {ax.get_ylim()}")
++print(f"Raw viewLim.intervaly: {ax.viewLim.intervaly}")
++
++plt.close()
+diff --git a/lib/matplotlib/axes/_base.py b/lib/matplotlib/axes/_base.py
+index da2dea6f57..9a1fc26d8c 100644
+--- a/lib/matplotlib/axes/_base.py
++++ b/lib/matplotlib/axes/_base.py
+@@ -3644,7 +3644,7 @@ class _AxesBase(martist.Artist):
+                 f"Attempting to set identical bottom == top == {bottom} "
+                 f"results in singular transformations; automatically "
+                 f"expanding.")
+-        bottom, top = self.yaxis.get_major_locator().nonsingular(bottom, top)
++        bottom, top = self.yaxis.get_major_locator().nonsingular(bottom, top, increasing=False)
+         bottom, top = self.yaxis.limit_range_for_scale(bottom, top)
+ 
+         self.viewLim.intervaly = (bottom, top)
+diff --git a/lib/matplotlib/linear_scale.png b/lib/matplotlib/linear_scale.png
+new file mode 100644
+index 0000000000..76f2deee55
+Binary files /dev/null and b/lib/matplotlib/linear_scale.png differ
+diff --git a/lib/matplotlib/linear_scale_original.png b/lib/matplotlib/linear_scale_original.png
+new file mode 100644
+index 0000000000..76f2deee55
+Binary files /dev/null and b/lib/matplotlib/linear_scale_original.png differ
+diff --git a/lib/matplotlib/log_scale.png b/lib/matplotlib/log_scale.png
+new file mode 100644
+index 0000000000..715b95f849
+Binary files /dev/null and b/lib/matplotlib/log_scale.png differ
+diff --git a/lib/matplotlib/log_scale_original.png b/lib/matplotlib/log_scale_original.png
+new file mode 100644
+index 0000000000..715b95f849
+Binary files /dev/null and b/lib/matplotlib/log_scale_original.png differ
+diff --git a/lib/matplotlib/ticker.py b/lib/matplotlib/ticker.py
+index 209a3f92ce..27d992de6b 100644
+--- a/lib/matplotlib/ticker.py
++++ b/lib/matplotlib/ticker.py
+@@ -931,7 +931,7 @@ class LogFormatter(Formatter):
+         """
+         self.labelOnlyBase = labelOnlyBase
+ 
+-    def set_locs(self, locs=None):
++    def set_locs(self, locs=None, increasing=True):
+         """
+         Use axis view limits to control which ticks are labeled.
+ 
+@@ -951,7 +951,7 @@ class LogFormatter(Formatter):
+                 pass
+ 
+         vmin, vmax = self.axis.get_view_interval()
+-        if vmin > vmax:
++        if vmin > vmax and increasing:
+             vmin, vmax = vmax, vmin
+ 
+         if linthresh is None and vmin <= 0:
+@@ -1505,7 +1505,7 @@ class Locator(TickHelper):
+             "'set_params()' not defined for locator of type " +
+             str(type(self)))
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         """Return the locations of the ticks"""
+         # note: some locators return data limits, other return view limits,
+         # hence there is no *one* interface to call self.tick_values.
+@@ -1520,7 +1520,7 @@ class Locator(TickHelper):
+                                    len(locs), locs[0], locs[-1]))
+         return locs
+ 
+-    def nonsingular(self, v0, v1):
++    def nonsingular(self, v0, v1, increasing=True):
+         """Modify the endpoints of a range as needed to avoid singularities."""
+         return mtransforms.nonsingular(v0, v1, increasing=False, expander=.05)
+ 
+@@ -1586,7 +1586,7 @@ class IndexLocator(Locator):
+         if offset is not None:
+             self.offset = offset
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         """Return the locations of the ticks"""
+         dmin, dmax = self.axis.get_data_interval()
+         return self.tick_values(dmin, dmax)
+@@ -1616,7 +1616,7 @@ class FixedLocator(Locator):
+         if nbins is not None:
+             self.nbins = nbins
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         return self.tick_values(None, None)
+ 
+     def tick_values(self, vmin, vmax):
+@@ -1645,7 +1645,7 @@ class NullLocator(Locator):
+     No ticks
+     """
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         return self.tick_values(None, None)
+ 
+     def tick_values(self, vmin, vmax):
+@@ -1687,7 +1687,7 @@ class LinearLocator(Locator):
+         if numticks is not None:
+             self.numticks = numticks
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         'Return the locations of the ticks'
+         vmin, vmax = self.axis.get_view_interval()
+         return self.tick_values(vmin, vmax)
+@@ -1793,7 +1793,7 @@ class MultipleLocator(Locator):
+         if base is not None:
+             self._edge = _Edge_integer(base, 0)
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         'Return the locations of the ticks'
+         vmin, vmax = self.axis.get_view_interval()
+         return self.tick_values(vmin, vmax)
+@@ -2073,7 +2073,7 @@ class MaxNLocator(Locator):
+                 break
+         return ticks + offset
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         vmin, vmax = self.axis.get_view_interval()
+         return self.tick_values(vmin, vmax)
+ 
+@@ -2265,7 +2265,7 @@ class LogLocator(Locator):
+         else:
+             self._subs = np.asarray(subs, dtype=float)
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         'Return the locations of the ticks'
+         vmin, vmax = self.axis.get_view_interval()
+         return self.tick_values(vmin, vmax)
+@@ -2375,11 +2375,11 @@ class LogLocator(Locator):
+ 
+         return vmin, vmax
+ 
+-    def nonsingular(self, vmin, vmax):
++    def nonsingular(self, vmin, vmax, increasing=True):
+         if not np.isfinite(vmin) or not np.isfinite(vmax):
+             return 1, 10  # initial range, no data plotted yet
+ 
+-        if vmin > vmax:
++        if vmin > vmax and increasing:
+             vmin, vmax = vmax, vmin
+         if vmax <= 0:
+             cbook._warn_external(
+@@ -2429,7 +2429,7 @@ class SymmetricalLogLocator(Locator):
+         if subs is not None:
+             self._subs = subs
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         'Return the locations of the ticks'
+         # Note, these are untransformed coordinates
+         vmin, vmax = self.axis.get_view_interval()
+@@ -2574,7 +2574,7 @@ class LogitLocator(Locator):
+         if minor is not None:
+             self.minor = minor
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         'Return the locations of the ticks'
+         vmin, vmax = self.axis.get_view_interval()
+         return self.tick_values(vmin, vmax)
+@@ -2619,12 +2619,12 @@ class LogitLocator(Locator):
+ 
+         return self.raise_if_exceeds(np.array(ticklocs))
+ 
+-    def nonsingular(self, vmin, vmax):
++    def nonsingular(self, vmin, vmax, increasing=True):
+         initial_range = (1e-7, 1 - 1e-7)
+         if not np.isfinite(vmin) or not np.isfinite(vmax):
+             return initial_range  # no data plotted yet
+ 
+-        if vmin > vmax:
++        if vmin > vmax and increasing:
+             vmin, vmax = vmax, vmin
+ 
+         # what to do if a window beyond ]0, 1[ is chosen
+@@ -2685,7 +2685,7 @@ class AutoMinorLocator(Locator):
+         """
+         self.ndivs = n
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         'Return the locations of the ticks'
+         if self.axis.get_scale() == 'log':
+             cbook._warn_external('AutoMinorLocator does not work with '
+@@ -2716,7 +2716,7 @@ class AutoMinorLocator(Locator):
+         minorstep = majorstep / ndivs
+ 
+         vmin, vmax = self.axis.get_view_interval()
+-        if vmin > vmax:
++        if vmin > vmax and increasing:
+             vmin, vmax = vmax, vmin
+ 
+         t0 = majorlocs[0]
+@@ -2740,7 +2740,7 @@ class OldAutoLocator(Locator):
+     def __init__(self):
+         self._locator = LinearLocator()
+ 
+-    def __call__(self):
++    def __call__(self, increasing=True):
+         'Return the locations of the ticks'
+         self.refresh()
+         return self.raise_if_exceeds(self._locator())
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..f726485efe
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,14 @@
++import numpy as np
++import matplotlib.pyplot as plt
++
++y = np.linspace(1000e2, 1, 100)
++x = np.exp(-np.linspace(0, 1, y.size))
++
++for yscale in ('linear', 'log'):
++    fig, ax = plt.subplots()
++    ax.plot(x, y)
++    ax.set_yscale(yscale)
++    ax.set_ylim(y.max(), y.min())
++    print(f"{yscale} scale: ylim = {ax.get_ylim()}")
++    plt.savefig(f'{yscale}_scale.png')
++    plt.close()
+diff --git a/test_original_pr.py b/test_original_pr.py
+new file mode 100644
+index 0000000000..40e87577c5
+--- /dev/null
++++ b/test_original_pr.py
+@@ -0,0 +1,15 @@
++import numpy as np
++import matplotlib.pyplot as plt
++
++
++y = np.linspace(1000e2, 1, 100)
++x = np.exp(-np.linspace(0, 1, y.size))
++
++for yscale in ('linear', 'log'):
++    fig, ax = plt.subplots()
++    ax.plot(x, y)
++    ax.set_yscale(yscale)
++    ax.set_ylim(y.max(), y.min())
++    print(f"{yscale} scale: ylim = {ax.get_ylim()}")
++    plt.savefig(f'{yscale}_scale_original.png')
++    plt.close()

@@ -1,0 +1,291 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..e6b15dc42b
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,106 @@
++#!/usr/bin/env python
++"""
++Comprehensive test to verify the fix for Apps.clear_cache() not clearing
++get_swappable_settings_name cache.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Add the current directory to Python path
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++
++# Configure minimal Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        }
++    )
++
++django.setup()
++
++from django.apps import apps
++
++def test_comprehensive_cache_clear():
++    """Comprehensive test for get_swappable_settings_name cache clearing."""
++    
++    print("=== Testing get_swappable_settings_name cache clearing ===")
++    
++    # Test 1: Basic functionality
++    print("\nTest 1: Basic cache clearing")
++    
++    # Call get_swappable_settings_name multiple times to populate cache
++    result1 = apps.get_swappable_settings_name('auth.User')
++    result2 = apps.get_swappable_settings_name('auth.User')  # Should hit cache
++    
++    cache_info_before = apps.get_swappable_settings_name.cache_info()
++    print(f"Cache info before clear: {cache_info_before}")
++    
++    # Clear cache
++    apps.clear_cache()
++    
++    cache_info_after = apps.get_swappable_settings_name.cache_info()
++    print(f"Cache info after clear: {cache_info_after}")
++    
++    # Test 2: Cache repopulation after clear
++    print("\nTest 2: Cache repopulation after clear")
++    
++    # Call again after clear
++    result3 = apps.get_swappable_settings_name('auth.User')
++    cache_info_repop = apps.get_swappable_settings_name.cache_info()
++    print(f"Cache info after repopulation: {cache_info_repop}")
++    
++    # Test 3: Multiple different keys
++    print("\nTest 3: Multiple different keys")
++    
++    # Call with different model strings
++    apps.get_swappable_settings_name('auth.Group')
++    apps.get_swappable_settings_name('auth.Permission')
++    
++    cache_info_multi = apps.get_swappable_settings_name.cache_info()
++    print(f"Cache info with multiple keys: {cache_info_multi}")
++    
++    # Clear cache
++    apps.clear_cache()
++    
++    cache_info_multi_clear = apps.get_swappable_settings_name.cache_info()
++    print(f"Cache info after clear (multiple keys): {cache_info_multi_clear}")
++    
++    # Verify all tests
++    success = True
++    
++    # Test 1: Cache should be cleared
++    if cache_info_after.currsize != 0:
++        print("FAILURE: Test 1 - Cache not cleared")
++        success = False
++    
++    # Test 2: Cache should be repopulated
++    if cache_info_repop.currsize != 1:
++        print("FAILURE: Test 2 - Cache not repopulated")
++        success = False
++    
++    # Test 3: Multiple keys should be cleared
++    if cache_info_multi_clear.currsize != 0:
++        print("FAILURE: Test 3 - Multiple keys not cleared")
++        success = False
++    
++    if success:
++        print("\n=== ALL TESTS PASSED! ===")
++        return True
++    else:
++        print("\n=== SOME TESTS FAILED! ===")
++        return False
++
++if __name__ == '__main__':
++    test_comprehensive_cache_clear()
+diff --git a/django/apps/registry.py b/django/apps/registry.py
+index 0683f3ad3c..481dd1fc86 100644
+--- a/django/apps/registry.py
++++ b/django/apps/registry.py
+@@ -376,6 +376,7 @@ class Apps:
+         # Call expire cache on each model. This will purge
+         # the relation tree and the fields cache.
+         self.get_models.cache_clear()
++        self.get_swappable_settings_name.cache_clear()
+         if self.ready:
+             # Circumvent self.get_models() to prevent that the cache is refilled.
+             # This particularly prevents that an empty value is cached while cloning.
+diff --git a/final_test.py b/final_test.py
+new file mode 100644
+index 0000000000..a5a80fdb54
+--- /dev/null
++++ b/final_test.py
+@@ -0,0 +1,93 @@
++#!/usr/bin/env python
++"""
++Final test to simulate the django-stubs usage scenario where Apps.clear_cache()
++is called to reset state between consecutive mypy runs.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Add the current directory to Python path
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++
++# Configure minimal Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        }
++    )
++
++django.setup()
++
++from django.apps import apps
++
++def simulate_django_stubs_usage():
++    """
++    Simulate the django-stubs usage pattern where clear_cache() is called
++    to reset state between consecutive mypy runs.
++    """
++    print("=== Simulating django-stubs usage pattern ===")
++    
++    # Simulate first mypy run - populate caches
++    print("\nFirst mypy run simulation:")
++    result1 = apps.get_swappable_settings_name('auth.User')
++    result2 = apps.get_swappable_settings_name('auth.Group')
++    
++    cache_info_after_first_run = apps.get_swappable_settings_name.cache_info()
++    print(f"Cache after first run: {cache_info_after_first_run}")
++    
++    # Simulate clearing cache between runs (what django-stubs does)
++    print("\nClearing cache between runs:")
++    apps.clear_cache()
++    
++    cache_info_after_clear = apps.get_swappable_settings_name.cache_info()
++    print(f"Cache after clear: {cache_info_after_clear}")
++    
++    # Simulate second mypy run - should start with clean cache
++    print("\nSecond mypy run simulation:")
++    result3 = apps.get_swappable_settings_name('auth.User')
++    result4 = apps.get_swappable_settings_name('auth.Group')
++    
++    cache_info_after_second_run = apps.get_swappable_settings_name.cache_info()
++    print(f"Cache after second run: {cache_info_after_second_run}")
++    
++    # Verify the fix works
++    success = True
++    
++    # Cache should be cleared between runs
++    if cache_info_after_clear.currsize != 0:
++        print("FAILURE: Cache not cleared between runs")
++        success = False
++    
++    # Second run should repopulate cache correctly
++    if cache_info_after_second_run.currsize != 2:
++        print("FAILURE: Cache not repopulated correctly in second run")
++        success = False
++    
++    # Results should be consistent
++    if result1 != result3 or result2 != result4:
++        print("FAILURE: Results inconsistent between runs")
++        success = False
++    
++    if success:
++        print("\n=== DJANGO-STUBS USAGE TEST PASSED! ===")
++        print("The fix successfully clears get_swappable_settings_name cache")
++        print("and allows proper state reset between consecutive mypy runs.")
++        return True
++    else:
++        print("\n=== DJANGO-STUBS USAGE TEST FAILED! ===")
++        return False
++
++if __name__ == '__main__':
++    simulate_django_stubs_usage()
+diff --git a/test_cache_clear.py b/test_cache_clear.py
+new file mode 100644
+index 0000000000..8869630c54
+--- /dev/null
++++ b/test_cache_clear.py
+@@ -0,0 +1,62 @@
++#!/usr/bin/env python
++"""
++Script to reproduce the issue with Apps.clear_cache() not clearing
++get_swappable_settings_name cache.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Add the current directory to Python path
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++
++# Configure minimal Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        }
++    )
++
++django.setup()
++
++from django.apps import apps
++
++def test_cache_clear():
++    """Test that get_swappable_settings_name cache is cleared."""
++    
++    # Call get_swappable_settings_name to populate the cache
++    result1 = apps.get_swappable_settings_name('auth.User')
++    print(f"First call result: {result1}")
++    
++    # Check cache info
++    cache_info1 = apps.get_swappable_settings_name.cache_info()
++    print(f"Cache info before clear: {cache_info1}")
++    
++    # Clear cache
++    apps.clear_cache()
++    
++    # Check cache info after clear
++    cache_info2 = apps.get_swappable_settings_name.cache_info()
++    print(f"Cache info after clear: {cache_info2}")
++    
++    # The cache should be cleared (hits should be 0)
++    if cache_info2.hits == 0 and cache_info2.currsize == 0:
++        print("SUCCESS: Cache was properly cleared!")
++        return True
++    else:
++        print("FAILURE: Cache was not cleared!")
++        return False
++
++if __name__ == '__main__':
++    test_cache_clear()

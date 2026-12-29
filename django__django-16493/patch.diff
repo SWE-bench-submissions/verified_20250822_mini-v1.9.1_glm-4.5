@@ -1,0 +1,353 @@
+diff --git a/django/db/models/fields/files.py b/django/db/models/fields/files.py
+index 7a99b12691..bcf150516b 100644
+--- a/django/db/models/fields/files.py
++++ b/django/db/models/fields/files.py
+@@ -295,7 +295,7 @@ class FileField(Field):
+         if kwargs.get("max_length") == 100:
+             del kwargs["max_length"]
+         kwargs["upload_to"] = self.upload_to
+-        if self.storage is not default_storage:
++        if hasattr(self, "_storage_callable") or self.storage is not default_storage:
+             kwargs["storage"] = getattr(self, "_storage_callable", self.storage)
+         return name, path, args, kwargs
+ 
+diff --git a/test_default_storage_callable.py b/test_default_storage_callable.py
+new file mode 100644
+index 0000000000..1fe6aa525a
+--- /dev/null
++++ b/test_default_storage_callable.py
+@@ -0,0 +1,108 @@
++#!/usr/bin/env python
++"""
++Test script specifically for the bug case: callable that returns default_storage.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.core.files.storage import FileSystemStorage, default_storage
++from django.db import models
++
++def callable_returns_default():
++    """A callable that returns default_storage"""
++    return default_storage
++
++def callable_returns_other():
++    """A callable that returns other storage"""
++    return FileSystemStorage(location='/tmp/other')
++
++class TestModel(models.Model):
++    # Test case 1: callable that returns default_storage
++    field_default = models.FileField(storage=callable_returns_default)
++    
++    # Test case 2: callable that returns other storage
++    field_other = models.FileField(storage=callable_returns_other)
++    
++    # Test case 3: direct default_storage (no callable)
++    field_direct = models.FileField(storage=default_storage)
++    
++    class Meta:
++        app_label = 'test'
++
++def test_callable_returns_default():
++    """Test the specific bug case: callable that returns default_storage"""
++    print("=== Testing callable that returns default_storage ===")
++    
++    field = TestModel._meta.get_field('field_default')
++    *_, kwargs = field.deconstruct()
++    
++    print("Has 'storage' in kwargs:", 'storage' in kwargs)
++    print("Storage in kwargs:", kwargs.get('storage'))
++    print("Current storage is default_storage:", field.storage is default_storage)
++    print("Has _storage_callable:", hasattr(field, '_storage_callable'))
++    
++    # This should pass with the fix - the storage should be included
++    assert 'storage' in kwargs, "Storage should be included in deconstructed kwargs when callable returns default_storage"
++    assert kwargs['storage'] is callable_returns_default, f"Expected {callable_returns_default}, got {kwargs['storage']}"
++    print("✓ Test passed!")
++
++def test_callable_returns_other():
++    """Test that callable returning other storage still works"""
++    print("\n=== Testing callable that returns other storage ===")
++    
++    field = TestModel._meta.get_field('field_other')
++    *_, kwargs = field.deconstruct()
++    
++    print("Has 'storage' in kwargs:", 'storage' in kwargs)
++    print("Storage in kwargs:", kwargs.get('storage'))
++    print("Current storage is default_storage:", field.storage is default_storage)
++    print("Has _storage_callable:", hasattr(field, '_storage_callable'))
++    
++    # This should pass - the storage should be included
++    assert 'storage' in kwargs, "Storage should be included in deconstructed kwargs when callable returns other storage"
++    assert kwargs['storage'] is callable_returns_other, f"Expected {callable_returns_other}, got {kwargs['storage']}"
++    print("✓ Test passed!")
++
++def test_direct_default_storage():
++    """Test that direct default_storage (no callable) still works correctly"""
++    print("\n=== Testing direct default_storage (no callable) ===")
++    
++    field = TestModel._meta.get_field('field_direct')
++    *_, kwargs = field.deconstruct()
++    
++    print("Has 'storage' in kwargs:", 'storage' in kwargs)
++    print("Storage in kwargs:", kwargs.get('storage'))
++    print("Current storage is default_storage:", field.storage is default_storage)
++    print("Has _storage_callable:", hasattr(field, '_storage_callable'))
++    
++    # This should pass - the storage should NOT be included for direct default_storage
++    assert 'storage' not in kwargs, "Storage should NOT be included in deconstructed kwargs for direct default_storage"
++    print("✓ Test passed!")
++
++if __name__ == "__main__":
++    test_callable_returns_default()
++    test_callable_returns_other()
++    test_direct_default_storage()
++    print("\n🎉 All tests passed! The fix works correctly.")
+diff --git a/test_existing_functionality.py b/test_existing_functionality.py
+new file mode 100644
+index 0000000000..eebc0df4af
+--- /dev/null
++++ b/test_existing_functionality.py
+@@ -0,0 +1,51 @@
++#!/usr/bin/env python
++"""
++Test script to verify existing functionality still works after the fix.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++            'tests.file_storage',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from tests.file_storage.models import Storage, callable_storage
++
++def test_existing_deconstruction():
++    """
++    Test that existing deconstruction functionality still works.
++    This is based on the test_deconstruction method in FileFieldStorageTests.
++    """
++    obj = Storage()
++    *_, kwargs = obj._meta.get_field("storage_callable").deconstruct()
++    storage = kwargs["storage"]
++    
++    print("Storage in kwargs:", storage)
++    print("Is callable_storage:", storage is callable_storage)
++    print("Storage callable exists:", hasattr(obj._meta.get_field("storage_callable"), '_storage_callable'))
++    
++    # This should pass - the deconstructed storage should be the original callable
++    assert storage is callable_storage, f"Expected {callable_storage}, got {storage}"
++    print("✓ Existing test passed!")
++
++if __name__ == "__main__":
++    test_existing_deconstruction()
+diff --git a/test_filefield_issue.py b/test_filefield_issue.py
+new file mode 100644
+index 0000000000..20baa79a0e
+--- /dev/null
++++ b/test_filefield_issue.py
+@@ -0,0 +1,64 @@
++#!/usr/bin/env python
++"""
++Test script to reproduce the FileField deconstruction issue.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.core.files.storage import FileSystemStorage, default_storage
++from django.db import models
++import random
++
++# Create a test storage
++other_storage = FileSystemStorage(location='/tmp/other')
++
++def get_storage():
++    """Returns either default_storage or other_storage randomly"""
++    return random.choice([default_storage, other_storage])
++
++# Create a test model with FileField using callable storage
++class TestModel(models.Model):
++    test_file = models.FileField(storage=get_storage)
++    
++    class Meta:
++        app_label = 'test'
++
++# Test the deconstruction
++field = TestModel._meta.get_field('test_file')
++name, path, args, kwargs = field.deconstruct()
++
++print("Deconstructed kwargs:", kwargs)
++print("Has 'storage' in kwargs:", 'storage' in kwargs)
++print("Storage callable exists:", hasattr(field, '_storage_callable'))
++print("Current storage is default_storage:", field.storage is default_storage)
++print("Storage callable:", getattr(field, '_storage_callable', None))
++
++# Test multiple times to see the inconsistency
++print("\nTesting deconstruction multiple times:")
++for i in range(5):
++    field = TestModel._meta.get_field('test_file')
++    name, path, args, kwargs = field.deconstruct()
++    has_storage = 'storage' in kwargs
++    print(f"Run {i+1}: has_storage={has_storage}, storage_is_default={field.storage is default_storage}")
+diff --git a/test_filefield_issue_specific.py b/test_filefield_issue_specific.py
+new file mode 100644
+index 0000000000..12d932786c
+--- /dev/null
++++ b/test_filefield_issue_specific.py
+@@ -0,0 +1,93 @@
++#!/usr/bin/env python
++"""
++Test script to reproduce the specific FileField deconstruction issue
++where callable returns default_storage.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.core.files.storage import FileSystemStorage, default_storage
++from django.db import models
++
++# Create a test storage
++other_storage = FileSystemStorage(location='/tmp/other')
++
++def get_storage_default():
++    """Always returns default_storage"""
++    return default_storage
++
++def get_storage_other():
++    """Always returns other_storage"""
++    return other_storage
++
++# Create test models with FileField using callable storage
++class TestModelDefault(models.Model):
++    test_file = models.FileField(storage=get_storage_default)
++    
++    class Meta:
++        app_label = 'test'
++
++class TestModelOther(models.Model):
++    test_file = models.FileField(storage=get_storage_other)
++    
++    class Meta:
++        app_label = 'test'
++
++# Test the deconstruction for callable that returns default_storage
++print("=== Testing callable that returns default_storage ===")
++field = TestModelDefault._meta.get_field('test_file')
++name, path, args, kwargs = field.deconstruct()
++
++print("Deconstructed kwargs:", kwargs)
++print("Has 'storage' in kwargs:", 'storage' in kwargs)
++print("Storage callable exists:", hasattr(field, '_storage_callable'))
++print("Current storage is default_storage:", field.storage is default_storage)
++print("Storage callable:", getattr(field, '_storage_callable', None))
++
++print("\n=== Testing callable that returns other_storage ===")
++field = TestModelOther._meta.get_field('test_file')
++name, path, args, kwargs = field.deconstruct()
++
++print("Deconstructed kwargs:", kwargs)
++print("Has 'storage' in kwargs:", 'storage' in kwargs)
++print("Storage callable exists:", hasattr(field, '_storage_callable'))
++print("Current storage is default_storage:", field.storage is default_storage)
++print("Storage callable:", getattr(field, '_storage_callable', None))
++
++print("\n=== Testing direct default_storage (no callable) ===")
++class TestModelDirectDefault(models.Model):
++    test_file = models.FileField(storage=default_storage)
++    
++    class Meta:
++        app_label = 'test'
++
++field = TestModelDirectDefault._meta.get_field('test_file')
++name, path, args, kwargs = field.deconstruct()
++
++print("Deconstructed kwargs:", kwargs)
++print("Has 'storage' in kwargs:", 'storage' in kwargs)
++print("Storage callable exists:", hasattr(field, '_storage_callable'))
++print("Current storage is default_storage:", field.storage is default_storage)
++print("Storage callable:", getattr(field, '_storage_callable', None))

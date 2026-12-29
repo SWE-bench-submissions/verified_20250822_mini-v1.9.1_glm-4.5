@@ -1,0 +1,226 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..1c5356be26
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,10 @@
++from sympy import *
++x = Symbol('x')
++print("Testing simplify(cos(x)**I)...")
++try:
++    result = simplify(cos(x)**I)
++    print("Result:", result)
++except Exception as e:
++    print("Error:", e)
++    import traceback
++    traceback.print_exc()
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index ad1130ef96..65eea14ba3 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -501,9 +501,9 @@ def _f(rv):
+         if not (rv.is_Pow and rv.base.func == f):
+             return rv
+ 
+-        if (rv.exp < 0) == True:
++        if rv.exp.is_real and (rv.exp < 0) == True:
+             return rv
+-        if (rv.exp > max) == True:
++        if rv.exp.is_real and (rv.exp > max) == True:
+             return rv
+         if rv.exp == 2:
+             return h(g(rv.base.args[0])**2)
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..c2d7e129e5
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,52 @@
++from sympy import *
++x = Symbol('x')
++
++print("Testing various cases...")
++
++# Test case 1: Original issue - complex exponent
++print("\n1. Testing cos(x)**I:")
++try:
++    result = simplify(cos(x)**I)
++    print("   Result:", result)
++except Exception as e:
++    print("   Error:", e)
++
++# Test case 2: Real exponent that should work
++print("\n2. Testing cos(x)**2:")
++try:
++    result = simplify(cos(x)**2)
++    print("   Result:", result)
++except Exception as e:
++    print("   Error:", e)
++
++# Test case 3: Negative real exponent
++print("\n3. Testing cos(x)**-2:")
++try:
++    result = simplify(cos(x)**-2)
++    print("   Result:", result)
++except Exception as e:
++    print("   Error:", e)
++
++# Test case 4: Large real exponent
++print("\n4. Testing cos(x)**10:")
++try:
++    result = simplify(cos(x)**10)
++    print("   Result:", result)
++except Exception as e:
++    print("   Error:", e)
++
++# Test case 5: Complex number that's not I
++print("\n5. Testing cos(x)**(2*I):")
++try:
++    result = simplify(cos(x)**(2*I))
++    print("   Result:", result)
++except Exception as e:
++    print("   Error:", e)
++
++# Test case 6: Mixed complex expression
++print("\n6. Testing cos(x)**(I + 1):")
++try:
++    result = simplify(cos(x)**(I + 1))
++    print("   Result:", result)
++except Exception as e:
++    print("   Error:", e)
+diff --git a/test_my_fix.py b/test_my_fix.py
+new file mode 100644
+index 0000000000..eb1ab720b2
+--- /dev/null
++++ b/test_my_fix.py
+@@ -0,0 +1,52 @@
++from sympy import *
++from sympy.simplify.fu import _TR56, TR5, TR6
++x = Symbol('x')
++
++print("Testing _TR56, TR5, and TR6 with various exponents...")
++
++# Test _TR56 directly
++h = lambda x: 1 - x
++print("\n1. Testing _TR56 with real exponents:")
++try:
++    # Test with exponent 2 (should transform)
++    result = _TR56(sin(x)**2, sin, cos, h, 4, False)
++    print("   sin(x)**2 ->", result)
++    
++    # Test with negative exponent (should not transform)
++    result = _TR56(sin(x)**-2, sin, cos, h, 4, False)
++    print("   sin(x)**-2 ->", result)
++    
++    # Test with large exponent (should not transform if > max)
++    result = _TR56(sin(x)**10, sin, cos, h, 4, False)
++    print("   sin(x)**10 ->", result)
++    
++    # Test with complex exponent (should not transform and not crash)
++    result = _TR56(sin(x)**I, sin, cos, h, 4, False)
++    print("   sin(x)**I ->", result)
++    
++except Exception as e:
++    print("   Error:", e)
++
++# Test TR5
++print("\n2. Testing TR5:")
++try:
++    result = TR5(sin(x)**2)
++    print("   TR5(sin(x)**2) ->", result)
++    
++    result = TR5(sin(x)**I)
++    print("   TR5(sin(x)**I) ->", result)
++    
++except Exception as e:
++    print("   Error:", e)
++
++# Test TR6
++print("\n3. Testing TR6:")
++try:
++    result = TR6(cos(x)**2)
++    print("   TR6(cos(x)**2) ->", result)
++    
++    result = TR6(cos(x)**I)
++    print("   TR6(cos(x)**I) ->", result)
++    
++except Exception as e:
++    print("   Error:", e)
+diff --git a/test_trig_simplifications.py b/test_trig_simplifications.py
+new file mode 100644
+index 0000000000..c8f1f7d030
+--- /dev/null
++++ b/test_trig_simplifications.py
+@@ -0,0 +1,30 @@
++from sympy import *
++x = Symbol('x')
++
++print("Testing that trigonometric simplifications still work...")
++
++# Test case: sin(x)**2 should be simplified to 1 - cos(x)**2
++print("\n1. Testing sin(x)**2:")
++try:
++    result = simplify(sin(x)**2)
++    print("   Result:", result)
++    print("   Expected: 1 - cos(x)**2")
++except Exception as e:
++    print("   Error:", e)
++
++# Test case: sin(x)**4 should be simplified
++print("\n2. Testing sin(x)**4:")
++try:
++    result = simplify(sin(x)**4)
++    print("   Result:", result)
++except Exception as e:
++    print("   Error:", e)
++
++# Test case: cos(x)**2 should be simplified to 1 - sin(x)**2
++print("\n3. Testing cos(x)**2:")
++try:
++    result = simplify(cos(x)**2)
++    print("   Result:", result)
++    print("   Expected: 1 - sin(x)**2")
++except Exception as e:
++    print("   Error:", e)
+diff --git a/test_trigspecific.py b/test_trigspecific.py
+new file mode 100644
+index 0000000000..8635009a40
+--- /dev/null
++++ b/test_trigspecific.py
+@@ -0,0 +1,36 @@
++from sympy import *
++x = Symbol('x')
++
++print("Testing with trigsimp function...")
++
++# Test case: sin(x)**2 with trigsimp
++print("\n1. Testing trigsimp(sin(x)**2):")
++try:
++    result = trigsimp(sin(x)**2)
++    print("   Result:", result)
++except Exception as e:
++    print("   Error:", e)
++
++# Test case: cos(x)**2 with trigsimp
++print("\n2. Testing trigsimp(cos(x)**2):")
++try:
++    result = trigsimp(cos(x)**2)
++    print("   Result:", result)
++except Exception as e:
++    print("   Error:", e)
++
++# Test case: sin(x)**4 with trigsimp
++print("\n3. Testing trigsimp(sin(x)**4):")
++try:
++    result = trigsimp(sin(x)**4)
++    print("   Result:", result)
++except Exception as e:
++    print("   Error:", e)
++
++# Test case: Complex exponent with trigsimp
++print("\n4. Testing trigsimp(cos(x)**I):")
++try:
++    result = trigsimp(cos(x)**I)
++    print("   Result:", result)
++except Exception as e:
++    print("   Error:", e)

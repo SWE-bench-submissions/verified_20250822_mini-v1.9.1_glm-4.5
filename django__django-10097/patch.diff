@@ -1,0 +1,147 @@
+diff --git a/django/core/validators.py b/django/core/validators.py
+index 92394a7eae..dfbfed01df 100644
+--- a/django/core/validators.py
++++ b/django/core/validators.py
+@@ -94,7 +94,7 @@ class URLValidator(RegexValidator):
+ 
+     regex = _lazy_re_compile(
+         r'^(?:[a-z0-9\.\-\+]*)://'  # scheme is validated separately
+-        r'(?:\S+(?::\S*)?@)?'  # user:pass authentication
++        r'(?:[^:@/]+(?::[^:@/]*)?@)?'  # user:pass authentication
+         r'(?:' + ipv4_re + '|' + ipv6_re + '|' + host_re + ')'
+         r'(?::\d{2,5})?'  # port
+         r'(?:[/?#][^\s]*)?'  # resource path
+diff --git a/simple_test.py b/simple_test.py
+new file mode 100644
+index 0000000000..d4337e449b
+--- /dev/null
++++ b/simple_test.py
+@@ -0,0 +1,40 @@
++#!/usr/bin/env python3
++import sys
++import os
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'django'))
++
++# Configure minimal Django settings
++os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tests.settings')
++
++from django.core.validators import URLValidator
++from django.core.exceptions import ValidationError
++
++def test_invalid_urls():
++    validator = URLValidator()
++    
++    # These should be invalid according to RFC 1738 but are currently accepted
++    invalid_urls = [
++        'http://foo/bar@example.com',  # / in username should be encoded
++        'http://foo:bar/baz@example.com',  # / in password should be encoded
++        'http://foo@bar@example.com',  # @ in username should be encoded
++        'http://foo:bar@baz@example.com',  # @ in password should be encoded
++    ]
++    
++    print("Testing invalid URLs that should be rejected:")
++    rejected_count = 0
++    for url in invalid_urls:
++        try:
++            validator(url)
++            print("UNEXPECTEDLY VALID: " + url)
++        except ValidationError:
++            print("CORRECTLY REJECTED: " + url)
++            rejected_count += 1
++        except Exception as e:
++            print("ERROR: " + url + " - " + str(e))
++    
++    print("\nSummary: " + str(rejected_count) + "/" + str(len(invalid_urls)) + " invalid URLs correctly rejected")
++    return rejected_count == len(invalid_urls)
++
++if __name__ == "__main__":
++    success = test_invalid_urls()
++    print("\nTest " + ("PASSED" if success else "FAILED"))
+diff --git a/test_url_validator.py b/test_url_validator.py
+new file mode 100644
+index 0000000000..b16fb34bb4
+--- /dev/null
++++ b/test_url_validator.py
+@@ -0,0 +1,29 @@
++#!/usr/bin/env python3
++import sys
++import os
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'django'))
++
++from django.core.validators import URLValidator
++
++def test_invalid_urls():
++    validator = URLValidator()
++    
++    # These should be invalid according to RFC 1738 but are currently accepted
++    invalid_urls = [
++        'http://foo/bar@example.com',  # / in username should be encoded
++        'http://foo:bar/baz@example.com',  # / in password should be encoded
++        'http://foo@bar@example.com',  # @ in username should be encoded
++        'http://foo:bar@baz@example.com',  # @ in password should be encoded
++        'http://foo:bar/baz@example.com',  # / in password should be encoded
++    ]
++    
++    print("Testing invalid URLs that should be rejected:")
++    for url in invalid_urls:
++        try:
++            validator(url)
++            print("UNEXPECTEDLY VALID: " + url)
++        except Exception as e:
++            print("CORRECTLY REJECTED: " + url + " - " + str(e))
++
++if __name__ == "__main__":
++    test_invalid_urls()
+diff --git a/test_valid_urls.py b/test_valid_urls.py
+new file mode 100644
+index 0000000000..63c1b6f21c
+--- /dev/null
++++ b/test_valid_urls.py
+@@ -0,0 +1,47 @@
++#!/usr/bin/env python3
++import sys
++import os
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'django'))
++
++# Configure minimal Django settings
++os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tests.settings')
++
++from django.core.validators import URLValidator
++from django.core.exceptions import ValidationError
++
++def test_valid_urls():
++    validator = URLValidator()
++    
++    # These should be valid URLs
++    valid_urls = [
++        'http://example.com',
++        'https://example.com',
++        'http://user:pass@example.com',
++        'http://user%40example.com:pass%40example.com@example.com',  # properly encoded @
++        'http://user%2Fname:pass%2Fword@example.com',  # properly encoded /
++        'http://user%3Aname:pass%3Aword@example.com',  # properly encoded :
++        'ftp://example.com',
++        'http://localhost',
++        'http://192.168.1.1',
++        'http://example.com:8080',
++        'http://example.com/path?query=value#fragment',
++    ]
++    
++    print("Testing valid URLs that should be accepted:")
++    accepted_count = 0
++    for url in valid_urls:
++        try:
++            validator(url)
++            print("CORRECTLY ACCEPTED: " + url)
++            accepted_count += 1
++        except ValidationError:
++            print("UNEXPECTEDLY REJECTED: " + url)
++        except Exception as e:
++            print("ERROR: " + url + " - " + str(e))
++    
++    print("\nSummary: " + str(accepted_count) + "/" + str(len(valid_urls)) + " valid URLs correctly accepted")
++    return accepted_count == len(valid_urls)
++
++if __name__ == "__main__":
++    success = test_valid_urls()
++    print("\nTest " + ("PASSED" if success else "FAILED"))

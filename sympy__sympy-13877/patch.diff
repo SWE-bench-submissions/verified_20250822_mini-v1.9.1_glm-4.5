@@ -1,0 +1,99 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..5abec940ca
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,26 @@
++from sympy import *
++from sympy.abc import a
++
++def test_determinant_issue():
++    f = lambda n: det(Matrix([[i + a*j for i in range(n)] for j in range(n)]))
++    
++    print("Testing determinant calculations:")
++    print(f"f(1) = {f(1)}")
++    print(f"f(2) = {f(2)}")
++    print(f"f(3) = {f(3)}")
++    print(f"f(4) = {f(4)}")
++    
++    try:
++        result = f(5)
++        print(f"f(5) = {result}")
++    except Exception as e:
++        print(f"f(5) raised exception: {e}")
++    
++    try:
++        result = f(6)
++        print(f"f(6) = {result}")
++    except Exception as e:
++        print(f"f(6) raised exception: {e}")
++
++if __name__ == "__main__":
++    test_determinant_issue()
+diff --git a/sympy/matrices/matrices.py b/sympy/matrices/matrices.py
+index 97cde62e26..9280b7db5e 100644
+--- a/sympy/matrices/matrices.py
++++ b/sympy/matrices/matrices.py
+@@ -207,7 +207,7 @@ def bareiss(mat, cumm=1):
+ 
+             def entry(i, j):
+                 ret = (pivot_val*tmp_mat[i, j + 1] - mat[pivot_pos, j + 1]*tmp_mat[i, 0]) / cumm
+-                if not ret.is_Atom:
++                if not ret.is_Atom and not ret.is_nan:
+                     cancel(ret)
+                 return ret
+ 
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 0000000000..3de489cff6
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,48 @@
++from sympy import *
++from sympy.abc import a, b, c
++
++def test_determinant_fix():
++    print("=== Testing determinant fix ===")
++    
++    # Test the original issue
++    print("\n1. Original issue test:")
++    f = lambda n: det(Matrix([[i + a*j for i in range(n)] for j in range(n)]))
++    for n in range(1, 7):
++        try:
++            result = f(n)
++            print(f"f({n}) = {result}")
++        except Exception as e:
++            print(f"f({n}) raised exception: {e}")
++    
++    # Test with different symbolic expressions
++    print("\n2. Different symbolic expressions:")
++    g = lambda n: det(Matrix([[i*a + j*b for i in range(n)] for j in range(n)]))
++    for n in range(1, 5):
++        try:
++            result = g(n)
++            print(f"g({n}) = {result}")
++        except Exception as e:
++            print(f"g({n}) raised exception: {e}")
++    
++    # Test with numeric matrices (should still work)
++    print("\n3. Numeric matrices:")
++    h = lambda n: det(Matrix([[i + j for i in range(n)] for j in range(n)]))
++    for n in range(1, 5):
++        try:
++            result = h(n)
++            print(f"h({n}) = {result}")
++        except Exception as e:
++            print(f"h({n}) raised exception: {e}")
++    
++    # Test with mixed symbolic/numeric
++    print("\n4. Mixed symbolic/numeric:")
++    k = lambda n: det(Matrix([[i + a if i % 2 == 0 else i for i in range(n)] for j in range(n)]))
++    for n in range(1, 5):
++        try:
++            result = k(n)
++            print(f"k({n}) = {result}")
++        except Exception as e:
++            print(f"k({n}) raised exception: {e}")
++
++if __name__ == "__main__":
++    test_determinant_fix()

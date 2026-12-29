@@ -1,0 +1,35 @@
+diff --git a/django/utils/autoreload.py b/django/utils/autoreload.py
+index b8efb9f881..852aa018f7 100644
+--- a/django/utils/autoreload.py
++++ b/django/utils/autoreload.py
+@@ -221,8 +221,21 @@ def get_child_arguments():
+     py_script = Path(sys.argv[0])
+ 
+     args = [sys.executable] + ['-W%s' % o for o in sys.warnoptions]
+-    if py_script == django_main_path:
++    
++    # Check if Python was launched with -m pkg
++    main_module = sys.modules.get('__main__')
++    if (
++        hasattr(main_module, '__spec__') and
++        main_module.__spec__ is not None and
++        main_module.__spec__.parent
++    ):
++        # Python was started with -m pkg, where pkg is main_module.__spec__.parent
++        pkg_name = main_module.__spec__.parent
++        args += ['-m', pkg_name]
++        args += sys.argv[1:]
++    elif py_script == django_main_path:
+         # The server was started with `python -m django runserver`.
++        # This is a fallback for backward compatibility.
+         args += ['-m', 'django']
+         args += sys.argv[1:]
+     elif not py_script.exists():
+@@ -245,7 +258,6 @@ def get_child_arguments():
+         args += sys.argv
+     return args
+ 
+-
+ def trigger_reload(filename):
+     logger.info('%s changed, reloading.', filename)
+     sys.exit(3)

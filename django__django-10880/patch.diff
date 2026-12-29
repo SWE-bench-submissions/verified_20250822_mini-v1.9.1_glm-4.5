@@ -1,0 +1,415 @@
+diff --git a/django/db/models/aggregates.py b/django/db/models/aggregates.py
+index ac0b62d0bf..ea88c54b0d 100644
+--- a/django/db/models/aggregates.py
++++ b/django/db/models/aggregates.py
+@@ -68,7 +68,7 @@ class Aggregate(Func):
+         return []
+ 
+     def as_sql(self, compiler, connection, **extra_context):
+-        extra_context['distinct'] = 'DISTINCT' if self.distinct else ''
++        extra_context['distinct'] = 'DISTINCT ' if self.distinct else ''
+         if self.filter:
+             if connection.features.supports_aggregate_filter_clause:
+                 filter_sql, filter_params = self.filter.as_sql(compiler, connection)
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 0000000000..e3d5b17e4a
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,95 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-key-for-reproduction'
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Case, When, Count, Value, IntegerField
++
++# Create a simple model for testing
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++def test_case(description, queryset):
++    try:
++        sql, params = queryset.query.sql_with_params()
++        print(f"{description}:")
++        print(f"  SQL: {sql}")
++        print(f"  Params: {params}")
++        print()
++        return True
++    except Exception as e:
++        print(f"{description} - ERROR: {str(e)}")
++        print()
++        return False
++
++# Test 1: Count with distinct=True and Case (the original issue)
++test_case("Test 1: Count with distinct=True and Case", 
++    TestModel.objects.annotate(
++        test_count=Count(
++            Case(
++                When(value__gt=0, then=Value(1)),
++                default=Value(0),
++                output_field=IntegerField()
++            ),
++            distinct=True
++        )
++    )
++)
++
++# Test 2: Count with distinct=False and Case
++test_case("Test 2: Count with distinct=False and Case", 
++    TestModel.objects.annotate(
++        test_count=Count(
++            Case(
++                When(value__gt=0, then=Value(1)),
++                default=Value(0),
++                output_field=IntegerField()
++            ),
++            distinct=False
++        )
++    )
++)
++
++# Test 3: Count with distinct=True and simple field
++test_case("Test 3: Count with distinct=True and simple field", 
++    TestModel.objects.annotate(
++        test_count=Count('value', distinct=True)
++    )
++)
++
++# Test 4: Count with distinct=False and simple field
++test_case("Test 4: Count with distinct=False and simple field", 
++    TestModel.objects.annotate(
++        test_count=Count('value', distinct=False)
++    )
++)
++
++print("All tests completed!")
+diff --git a/test_final_comprehensive.py b/test_final_comprehensive.py
+new file mode 100644
+index 0000000000..5a064db489
+--- /dev/null
++++ b/test_final_comprehensive.py
+@@ -0,0 +1,135 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-key-for-reproduction'
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Case, When, Count, Value, IntegerField, F
++
++# Create a simple model for testing
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++def test_case(description, queryset):
++    try:
++        sql, params = queryset.query.sql_with_params()
++        print(f"{description}:")
++        print(f"  SQL: {sql}")
++        # Check if DISTINCT is properly spaced when it appears
++        if 'DISTINCT' in sql and 'DISTINCTCASE' in sql:
++            print(f"  ERROR: Found 'DISTINCTCASE' (missing space)")
++            return False
++        if 'DISTINCT' in sql and 'DISTINCT ' not in sql and sql.count('DISTINCT') != sql.count('DISTINCT '):
++            print(f"  ERROR: DISTINCT not properly spaced")
++            return False
++        print(f"  Params: {params}")
++        print()
++        return True
++    except Exception as e:
++        print(f"{description} - ERROR: {str(e)}")
++        print()
++        return False
++
++# Test various scenarios
++test_cases = [
++    # Original issue case
++    ("Count with distinct=True and Case", 
++     TestModel.objects.annotate(
++         test_count=Count(
++             Case(
++                 When(value__gt=0, then=Value(1)),
++                 default=Value(0),
++                 output_field=IntegerField()
++             ),
++             distinct=True
++         )
++     )),
++    
++    # Case with multiple When conditions
++    ("Count with distinct=True and complex Case", 
++     TestModel.objects.annotate(
++         test_count=Count(
++             Case(
++                 When(value__gt=10, then=Value(1)),
++                 When(value__gt=5, then=Value(2)),
++                 default=Value(0),
++                 output_field=IntegerField()
++             ),
++             distinct=True
++         )
++     )),
++    
++    # Case with F expressions
++    ("Count with distinct=True and Case with F expression", 
++     TestModel.objects.annotate(
++         test_count=Count(
++             Case(
++                 When(value__gt=F('value')/2, then=Value(1)),
++                 default=Value(0),
++                 output_field=IntegerField()
++             ),
++             distinct=True
++         )
++     )),
++    
++    # Regular cases that should still work
++    ("Count with distinct=False and Case", 
++     TestModel.objects.annotate(
++         test_count=Count(
++             Case(
++                 When(value__gt=0, then=Value(1)),
++                 default=Value(0),
++                 output_field=IntegerField()
++             ),
++             distinct=False
++         )
++     )),
++    
++    ("Count with distinct=True and simple field", 
++     TestModel.objects.annotate(
++         test_count=Count('value', distinct=True)
++     )),
++    
++    ("Count with distinct=False and simple field", 
++     TestModel.objects.annotate(
++         test_count=Count('value', distinct=False)
++     )),
++]
++
++print("Running comprehensive tests...\n")
++all_passed = True
++for description, queryset in test_cases:
++    if not test_case(description, queryset):
++        all_passed = False
++
++if all_passed:
++    print("✅ All tests passed! The fix is working correctly.")
++else:
++    print("❌ Some tests failed.")
+diff --git a/test_other_aggregates.py b/test_other_aggregates.py
+new file mode 100644
+index 0000000000..d51aecf400
+--- /dev/null
++++ b/test_other_aggregates.py
+@@ -0,0 +1,87 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-key-for-reproduction'
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Case, When, Count, Avg, Max, Min, Sum, Value, IntegerField
++
++# Create a simple model for testing
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++def test_case(description, queryset):
++    try:
++        sql, params = queryset.query.sql_with_params()
++        print(f"{description}:")
++        print(f"  SQL: {sql}")
++        print(f"  Params: {params}")
++        print()
++        return True
++    except Exception as e:
++        print(f"{description} - ERROR: {str(e)}")
++        print()
++        return False
++
++# Test other aggregates (they should not support distinct)
++try:
++    test_case("Avg with distinct=True (should fail)", 
++        TestModel.objects.annotate(
++            test_avg=Avg('value', distinct=True)
++        )
++    )
++except Exception as e:
++    print(f"Avg with distinct=True correctly failed: {str(e)}")
++    print()
++
++try:
++    test_case("Max with distinct=True (should fail)", 
++        TestModel.objects.annotate(
++            test_max=Max('value', distinct=True)
++        )
++    )
++except Exception as e:
++    print(f"Max with distinct=True correctly failed: {str(e)}")
++    print()
++
++# Test other aggregates without distinct
++test_case("Avg without distinct", 
++    TestModel.objects.annotate(
++        test_avg=Avg('value')
++    )
++)
++
++test_case("Max without distinct", 
++    TestModel.objects.annotate(
++        test_max=Max('value')
++    )
++)
++
++print("All tests completed!")
+diff --git a/test_reproduce_issue.py b/test_reproduce_issue.py
+new file mode 100644
+index 0000000000..eb1903a352
+--- /dev/null
++++ b/test_reproduce_issue.py
+@@ -0,0 +1,61 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-key-for-reproduction'
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Case, When, Count, Value, IntegerField
++
++# Create a simple model for testing
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++# Try to create a query with Count, Case, and distinct=True
++try:
++    queryset = TestModel.objects.annotate(
++        test_count=Count(
++            Case(
++                When(value__gt=0, then=Value(1)),
++                default=Value(0),
++                output_field=IntegerField()
++            ),
++            distinct=True
++        )
++    )
++    
++    # Get the SQL to see what's generated
++    sql, params = queryset.query.sql_with_params()
++    print("Generated SQL:", sql)
++    print("Params:", params)
++    
++except Exception as e:
++    print("Error occurred:", str(e))
++    import traceback
++    traceback.print_exc()

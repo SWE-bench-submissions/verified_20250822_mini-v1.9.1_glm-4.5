@@ -1,0 +1,279 @@
+diff --git a/django/forms/widgets.py b/django/forms/widgets.py
+index 842b73e95c..f4bc74b7cd 100644
+--- a/django/forms/widgets.py
++++ b/django/forms/widgets.py
+@@ -1157,7 +1157,7 @@ class SelectDateWidget(Widget):
+             input_format = formats.sanitize_strftime_format(input_format)
+             try:
+                 date_value = datetime.date(int(y), int(m), int(d))
+-            except ValueError:
++            except (ValueError, OverflowError):
+                 # Return pseudo-ISO dates with zeros for any unselected values,
+                 # e.g. '2017-0-23'.
+                 return "%s-%s-%s" % (y or 0, m or 0, d or 0)
+diff --git a/test_direct_fix.py b/test_direct_fix.py
+new file mode 100644
+index 0000000000..32b11a7981
+--- /dev/null
++++ b/test_direct_fix.py
+@@ -0,0 +1,50 @@
++#!/usr/bin/env python3
++import datetime
++import sys
++
++# Test the exact logic from the SelectDateWidget.value_from_datadict method
++def test_selectdatewidget_logic():
++    print("Testing the exact logic from SelectDateWidget...")
++    
++    # Simulate the logic from value_from_datadict
++    def simulate_value_from_datadict(y, m, d):
++        if y == m == d == "":
++            return None
++        if y is not None and m is not None and d is not None:
++            try:
++                date_value = datetime.date(int(y), int(m), int(d))
++                return f"SUCCESS: {date_value}"
++            except (ValueError, OverflowError):
++                # Return pseudo-ISO dates with zeros for any unselected values,
++                # e.g. '2017-0-23'.
++                return f"HANDLED: {y or 0}-{m or 0}-{d or 0}"
++        return "NO_DATA"
++    
++    # Test with normal values
++    print("\n1. Testing with normal values:")
++    result = simulate_value_from_datadict('2023', '12', '25')
++    print(f"Result: {result}")
++    
++    # Test with overflow year
++    print("\n2. Testing with overflow year:")
++    large_year = str(sys.maxsize + 1)
++    result = simulate_value_from_datadict(large_year, '12', '25')
++    print(f"Result: {result}")
++    
++    # Test with PR example values
++    print("\n3. Testing with PR example values:")
++    result = simulate_value_from_datadict('1234567821345678', '1', '1')
++    print(f"Result: {result}")
++    
++    # Test with invalid month
++    print("\n4. Testing with invalid month (ValueError):")
++    result = simulate_value_from_datadict('2023', '13', '25')
++    print(f"Result: {result}")
++    
++    # Test with invalid day
++    print("\n5. Testing with invalid day (ValueError):")
++    result = simulate_value_from_datadict('2023', '2', '30')
++    print(f"Result: {result}")
++
++if __name__ == '__main__':
++    test_selectdatewidget_logic()
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..f7715b925a
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,52 @@
++#!/usr/bin/env python3
++import datetime
++import sys
++
++# Test edge cases for the SelectDateWidget fix
++def test_edge_cases():
++    print("Testing edge cases for the SelectDateWidget fix...")
++    
++    def simulate_value_from_datadict(y, m, d):
++        if y == m == d == "":
++            return None
++        if y is not None and m is not None and d is not None:
++            try:
++                date_value = datetime.date(int(y), int(m), int(d))
++                return f"SUCCESS: {date_value}"
++            except (ValueError, OverflowError):
++                return f"HANDLED: {y or 0}-{m or 0}-{d or 0}"
++        return "NO_DATA"
++    
++    # Test with None values
++    print("\n1. Testing with None values:")
++    result = simulate_value_from_datadict(None, None, None)
++    print(f"Result: {result}")
++    
++    # Test with empty strings
++    print("\n2. Testing with empty strings:")
++    result = simulate_value_from_datadict("", "", "")
++    print(f"Result: {result}")
++    
++    # Test with mixed valid/invalid
++    print("\n3. Testing with mixed valid/invalid:")
++    result = simulate_value_from_datadict("2023", "2", "30")  # Invalid day for Feb
++    print(f"Result: {result}")
++    
++    # Test with very large negative numbers
++    print("\n4. Testing with very large negative numbers:")
++    large_negative = str(-sys.maxsize - 1)
++    result = simulate_value_from_datadict(large_negative, "1", "1")
++    print(f"Result: {result}")
++    
++    # Test with non-numeric strings
++    print("\n5. Testing with non-numeric strings:")
++    result = simulate_value_from_datadict("abc", "def", "ghi")
++    print(f"Result: {result}")
++    
++    # Test with zero values
++    print("\n6. Testing with zero values:")
++    result = simulate_value_from_datadict("0", "0", "0")
++    print(f"Result: {result}")
++
++if __name__ == '__main__':
++    test_edge_cases()
+diff --git a/test_overflow.py b/test_overflow.py
+new file mode 100644
+index 0000000000..9add7a9cfd
+--- /dev/null
++++ b/test_overflow.py
+@@ -0,0 +1,40 @@
++#!/usr/bin/env python3
++import sys
++import os
++import datetime
++
++# Add the current directory to Python path to import django
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++
++# Set up minimal Django environment
++os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tests.settings')
++
++import django
++from django.conf import settings
++from django import forms
++from django.forms import SelectDateWidget
++
++# Initialize Django
++django.setup()
++
++# Test the overflow issue
++class TestForm(forms.Form):
++    my_date = forms.DateField(widget=SelectDateWidget())
++
++# Test with normal values (should work)
++print("Testing with normal values...")
++form1 = TestForm({'my_date_year': '2023', 'my_date_month': '12', 'my_date_day': '25'})
++print(f"Normal form valid: {form1.is_valid()}")
++if form1.is_valid():
++    print(f"Normal form cleaned data: {form1.cleaned_data}")
++
++# Test with overflow values (should crash)
++print("\nTesting with overflow values...")
++try:
++    large_year = str(sys.maxsize + 1)
++    form2 = TestForm({'my_date_year': large_year, 'my_date_month': '12', 'my_date_day': '25'})
++    print(f"Overflow form valid: {form2.is_valid()}")
++    if form2.is_valid():
++        print(f"Overflow form cleaned data: {form2.cleaned_data}")
++except Exception as e:
++    print(f"Exception caught: {type(e).__name__}: {e}")
+diff --git a/test_overflow_simple.py b/test_overflow_simple.py
+new file mode 100644
+index 0000000000..988f4ae998
+--- /dev/null
++++ b/test_overflow_simple.py
+@@ -0,0 +1,28 @@
++#!/usr/bin/env python3
++import datetime
++import sys
++
++# Test the direct issue with datetime.date constructor
++print("Testing datetime.date with large values...")
++
++# Test with normal values
++try:
++    normal_date = datetime.date(2023, 12, 25)
++    print(f"Normal date works: {normal_date}")
++except Exception as e:
++    print(f"Normal date failed: {type(e).__name__}: {e}")
++
++# Test with overflow values
++try:
++    large_year = sys.maxsize + 1
++    overflow_date = datetime.date(large_year, 12, 25)
++    print(f"Overflow date works: {overflow_date}")
++except Exception as e:
++    print(f"Overflow date failed: {type(e).__name__}: {e}")
++
++# Test the specific case from the PR
++try:
++    pr_date = datetime.date(1234567821345678, 1, 1)
++    print(f"PR date works: {pr_date}")
++except Exception as e:
++    print(f"PR date failed: {type(e).__name__}: {e}")
+diff --git a/test_selectdatewidget_fix.py b/test_selectdatewidget_fix.py
+new file mode 100644
+index 0000000000..ff672da3c5
+--- /dev/null
++++ b/test_selectdatewidget_fix.py
+@@ -0,0 +1,66 @@
++#!/usr/bin/env python3
++import sys
++import os
++
++# Add the current directory to Python path
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++
++# Import the widget directly
++from django.forms.widgets import SelectDateWidget
++from django.utils import formats
++from django.conf import settings
++
++# Configure minimal settings for Django
++if not settings.configured:
++    settings.configure(
++        USE_I18N=True,
++        USE_L10N=True,
++        DATE_INPUT_FORMATS=['%Y-%m-%d', '%m/%d/%Y', '%m/%d/%y'],
++    )
++
++# Test the SelectDateWidget directly
++def test_selectdatewidget_overflow():
++    widget = SelectDateWidget()
++    
++    print("Testing SelectDateWidget with normal values...")
++    try:
++        # Normal values should work
++        data = {
++            'my_date_year': '2023',
++            'my_date_month': '12', 
++            'my_date_day': '25'
++        }
++        result = widget.value_from_datadict(data, {}, 'my_date')
++        print(f"Normal values result: {result}")
++    except Exception as e:
++        print(f"Normal values failed: {type(e).__name__}: {e}")
++    
++    print("\nTesting SelectDateWidget with overflow values...")
++    try:
++        # Overflow values should be handled gracefully
++        large_year = str(sys.maxsize + 1)
++        data = {
++            'my_date_year': large_year,
++            'my_date_month': '12',
++            'my_date_day': '25'
++        }
++        result = widget.value_from_datadict(data, {}, 'my_date')
++        print(f"Overflow values result: {result}")
++    except Exception as e:
++        print(f"Overflow values failed: {type(e).__name__}: {e}")
++    
++    print("\nTesting SelectDateWidget with PR example values...")
++    try:
++        # PR example values should be handled gracefully
++        data = {
++            'my_date_year': '1234567821345678',
++            'my_date_month': '1',
++            'my_date_day': '1'
++        }
++        result = widget.value_from_datadict(data, {}, 'my_date')
++        print(f"PR example values result: {result}")
++    except Exception as e:
++        print(f"PR example values failed: {type(e).__name__}: {e}")
++
++if __name__ == '__main__':
++    test_selectdatewidget_overflow()

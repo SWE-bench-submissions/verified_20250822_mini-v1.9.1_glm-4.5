@@ -1,0 +1,197 @@
+diff --git a/django/contrib/auth/forms.py b/django/contrib/auth/forms.py
+index d73d1c8495..4c9a4f5556 100644
+--- a/django/contrib/auth/forms.py
++++ b/django/contrib/auth/forms.py
+@@ -141,6 +141,7 @@ class UserCreationForm(forms.ModelForm):
+         user.set_password(self.cleaned_data["password1"])
+         if commit:
+             user.save()
++            self.save_m2m()
+         return user
+ 
+ 
+diff --git a/test_user_creation_form_commit_false.py b/test_user_creation_form_commit_false.py
+new file mode 100644
+index 0000000000..670d5ce2fb
+--- /dev/null
++++ b/test_user_creation_form_commit_false.py
+@@ -0,0 +1,94 @@
++#!/usr/bin/env python
++"""
++Test script to verify UserCreationForm works correctly with commit=False.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.auth',
++            'django.contrib.contenttypes',
++        ],
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.contrib.auth.forms import UserCreationForm
++from django.contrib.auth.models import User, Group
++
++# Create a custom form that includes the groups field
++class TestUserCreationForm(UserCreationForm):
++    class Meta(UserCreationForm.Meta):
++        model = User
++        fields = UserCreationForm.Meta.fields + ('groups',)
++
++def test_commit_false():
++    """Test that UserCreationForm works correctly with commit=False."""
++    print("Testing UserCreationForm with commit=False...")
++    
++    # Create tables
++    from django.core.management import execute_from_command_line
++    execute_from_command_line(['manage.py', 'migrate', '--run-syncdb'])
++    
++    # Create a test group
++    test_group = Group.objects.create(name='Test Group')
++    
++    # Test form data
++    form_data = {
++        'username': 'testuser',
++        'password1': 'testpass123',
++        'password2': 'testpass123',
++        'groups': [test_group.id],
++    }
++    
++    # Create and validate form
++    form = TestUserCreationForm(form_data)
++    if not form.is_valid():
++        print(f"Form is not valid: {form.errors}")
++        return False
++    
++    # Save the form with commit=False
++    user = form.save(commit=False)
++    
++    # User should not be saved yet
++    if user.id:
++        print("FAILURE: User was saved even with commit=False!")
++        return False
++    
++    # Check that save_m2m method exists
++    if not hasattr(form, 'save_m2m'):
++        print("FAILURE: save_m2m method not available!")
++        return False
++    
++    # Now manually save the user
++    user.save()
++    
++    # Then save the m2m data
++    form.save_m2m()
++    
++    # Check if the user has the group now
++    if user.groups.filter(id=test_group.id).exists():
++        print("SUCCESS: commit=False case works correctly!")
++        return True
++    else:
++        print("FAILURE: ManyToMany field was not saved after manual save_m2m()!")
++        print(f"User groups: {list(user.groups.all())}")
++        return False
++
++if __name__ == '__main__':
++    success = test_commit_false()
++    sys.exit(0 if success else 1)
+diff --git a/test_user_creation_form_m2m.py b/test_user_creation_form_m2m.py
+new file mode 100644
+index 0000000000..2353e1a37d
+--- /dev/null
++++ b/test_user_creation_form_m2m.py
+@@ -0,0 +1,79 @@
++#!/usr/bin/env python
++"""
++Test script to reproduce the UserCreationForm ManyToMany field issue.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.auth',
++            'django.contrib.contenttypes',
++        ],
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.contrib.auth.forms import UserCreationForm
++from django.contrib.auth.models import User, Group, Permission
++from django.contrib.contenttypes.models import ContentType
++
++# Create a custom form that includes the groups field
++class TestUserCreationForm(UserCreationForm):
++    class Meta(UserCreationForm.Meta):
++        model = User
++        fields = UserCreationForm.Meta.fields + ('groups',)
++
++def test_m2m_save():
++    """Test that ManyToMany fields are saved with UserCreationForm."""
++    print("Testing UserCreationForm ManyToMany field saving...")
++    
++    # Create tables
++    from django.core.management import execute_from_command_line
++    execute_from_command_line(['manage.py', 'migrate', '--run-syncdb'])
++    
++    # Create a test group
++    test_group = Group.objects.create(name='Test Group')
++    
++    # Test form data
++    form_data = {
++        'username': 'testuser',
++        'password1': 'testpass123',
++        'password2': 'testpass123',
++        'groups': [test_group.id],
++    }
++    
++    # Create and validate form
++    form = TestUserCreationForm(form_data)
++    if not form.is_valid():
++        print(f"Form is not valid: {form.errors}")
++        return False
++    
++    # Save the form
++    user = form.save()
++    
++    # Check if the user has the group
++    if user.groups.filter(id=test_group.id).exists():
++        print("SUCCESS: ManyToMany field was saved correctly!")
++        return True
++    else:
++        print("FAILURE: ManyToMany field was NOT saved!")
++        print(f"User groups: {list(user.groups.all())}")
++        return False
++
++if __name__ == '__main__':
++    success = test_m2m_save()
++    sys.exit(0 if success else 1)

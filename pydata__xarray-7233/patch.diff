@@ -1,0 +1,273 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..a4223688
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,22 @@
++import numpy as np
++import xarray as xr
++
++# Reproduce the issue from the PR description
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(day=365 * da)
++ds = da.to_dataset(name="T")
++
++print("Original dataset:")
++print(ds)
++print("\nCoordinates in original dataset:", list(ds.coords.keys()))
++
++# Apply coarsen.construct
++result = ds.coarsen(time=12).construct(time=("year", "month"))
++
++print("\nAfter coarsen.construct:")
++print(result)
++print("\nCoordinates in result:", list(result.coords.keys()))
++
++# Check if 'day' is still a coordinate
++print("\nIs 'day' still a coordinate?", 'day' in result.coords)
++print("Is 'day' now a variable?", 'day' in result.data_vars)
+diff --git a/test_basic.py b/test_basic.py
+new file mode 100644
+index 00000000..7f8f66e3
+--- /dev/null
++++ b/test_basic.py
+@@ -0,0 +1,20 @@
++import numpy as np
++import xarray as xr
++
++# Test the original issue
++print("=== Test: Original issue - non-dimensional coordinate ===")
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(day=365 * da)
++ds = da.to_dataset(name="T")
++
++print("Original coordinates:", list(ds.coords.keys()))
++result = ds.coarsen(time=12).construct(time=("year", "month"))
++print("After coarsen.construct coordinates:", list(result.coords.keys()))
++print("Is 'day' still a coordinate?", 'day' in result.coords)
++print("Is 'day' a variable?", 'day' in result.data_vars)
++
++# Verify the fix works
++if 'day' in result.coords and 'day' not in result.data_vars:
++    print("\n✅ SUCCESS: The fix works! 'day' coordinate is preserved.")
++else:
++    print("\n❌ FAILURE: The fix doesn't work properly.")
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 00000000..a9e20ef9
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,43 @@
++import numpy as np
++import xarray as xr
++
++# Test 1: Original issue - non-dimensional coordinate
++print("=== Test 1: Original issue - non-dimensional coordinate ===")
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(day=365 * da)
++ds = da.to_dataset(name="T")
++
++print("Original coordinates:", list(ds.coords.keys()))
++result = ds.coarsen(time=12).construct(time=("year", "month"))
++print("After coarsen.construct coordinates:", list(result.coords.keys()))
++print("Is 'day' still a coordinate?", 'day' in result.coords)
++print("Is 'day' a variable?", 'day' in result.data_vars)
++print()
++
++# Test 2: Multiple coordinates, including one that's a window dimension
++print("=== Test 2: Multiple coordinates ===")
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(time=np.arange(24), day=365 * da, month=("time", np.repeat(range(12), 2)))
++ds = da.to_dataset(name="T")
++
++print("Original coordinates:", list(ds.coords.keys()))
++result = ds.coarsen(time=12).construct(time=("year", "month"))
++print("After coarsen.construct coordinates:", list(result.coords.keys()))
++print("Is 'time' still a coordinate?", 'time' in result.coords)  # Should be False as it's replaced
++print("Is 'day' still a coordinate?", 'day' in result.coords)  # Should be True
++print("Is 'month' still a coordinate?", 'month' in result.coords)  # Should be True
++print()
++
++# Test 3: DataArray instead of Dataset
++print("=== Test 3: DataArray ===")
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(day=365 * da)
++
++print("Original coordinates:", list(da.coords.keys()))
++result = da.coarsen(time=12).construct(time=("year", "month"))
++print("After coarsen.construct coordinates:", list(result.coords.keys()))
++print("Is 'day' still a coordinate?", 'day' in result.coords)
++print("Is 'day' a variable?", 'day' in result.data_vars)
++print()
++
++print("All tests completed successfully!")
+diff --git a/test_dataarray.py b/test_dataarray.py
+new file mode 100644
+index 00000000..51238b31
+--- /dev/null
++++ b/test_dataarray.py
+@@ -0,0 +1,19 @@
++import numpy as np
++import xarray as xr
++
++# Test with DataArray
++print("=== Test: DataArray with non-dimensional coordinate ===")
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(day=365 * da)
++
++print("Original coordinates:", list(da.coords.keys()))
++result = da.coarsen(time=12).construct(time=("year", "month"))
++print("After coarsen.construct coordinates:", list(result.coords.keys()))
++print("Is 'day' still a coordinate?", 'day' in result.coords)
++print("Is 'day' a variable?", 'day' in result.data_vars)
++
++# Verify the fix works
++if 'day' in result.coords and 'day' not in result.data_vars:
++    print("\n✅ SUCCESS: The fix works for DataArray too! 'day' coordinate is preserved.")
++else:
++    print("\n❌ FAILURE: The fix doesn't work properly for DataArray.")
+diff --git a/test_dataarray_fixed.py b/test_dataarray_fixed.py
+new file mode 100644
+index 00000000..b5fb1b31
+--- /dev/null
++++ b/test_dataarray_fixed.py
+@@ -0,0 +1,22 @@
++import numpy as np
++import xarray as xr
++
++# Test with DataArray
++print("=== Test: DataArray with non-dimensional coordinate ===")
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(day=365 * da)
++
++print("Original coordinates:", list(da.coords.keys()))
++result = da.coarsen(time=12).construct(time=("year", "month"))
++print("After coarsen.construct coordinates:", list(result.coords.keys()))
++print("Is 'day' still a coordinate?", 'day' in result.coords)
++
++# For DataArray, we need to check if it's in the coords and not in the variable name
++print("Variable name:", result.name)
++print("Is 'day' the main variable?", result.name == 'day')
++
++# Verify the fix works
++if 'day' in result.coords and result.name != 'day':
++    print("\n✅ SUCCESS: The fix works for DataArray too! 'day' coordinate is preserved.")
++else:
++    print("\n❌ FAILURE: The fix doesn't work properly for DataArray.")
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 00000000..bc08eb21
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,20 @@
++import numpy as np
++import xarray as xr
++
++# Test with coordinate that is part of the window dimension
++print("=== Test: Coordinate that is part of window dimension ===")
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(time=np.arange(24), day=365 * da)
++ds = da.to_dataset(name="T")
++
++print("Original coordinates:", list(ds.coords.keys()))
++result = ds.coarsen(time=12).construct(time=("year", "month"))
++print("After coarsen.construct coordinates:", list(result.coords.keys()))
++print("Is 'day' still a coordinate?", 'day' in result.coords)
++print("Is 'time' still a coordinate?", 'time' in result.coords)  # Should be False as it's replaced by year/month
++
++# The key test: day should still be a coordinate
++if 'day' in result.coords and 'time' not in result.coords:
++    print("\n✅ SUCCESS: Edge case handled correctly! 'day' preserved, 'time' properly replaced.")
++else:
++    print("\n❌ FAILURE: Edge case not handled correctly.")
+diff --git a/test_original_behavior.py b/test_original_behavior.py
+new file mode 100644
+index 00000000..c93df51c
+--- /dev/null
++++ b/test_original_behavior.py
+@@ -0,0 +1,22 @@
++import numpy as np
++import xarray as xr
++
++# Let's see what the original behavior should be
++print("=== Understanding original behavior ===")
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(time=np.arange(24), day=365 * da)
++ds = da.to_dataset(name="T")
++
++print("Original dataset:")
++print(ds)
++print("\nOriginal coordinates:", list(ds.coords.keys()))
++
++# Let's see what happens with coarsen without construct
++coarsened = ds.coarsen(time=12)
++print("\nAfter coarsen (before construct):")
++print(coarsened)
++
++result = ds.coarsen(time=12).construct(time=("year", "month"))
++print("\nAfter coarsen.construct:")
++print(result)
++print("\nCoordinates after construct:", list(result.coords.keys()))
+diff --git a/test_simple.py b/test_simple.py
+new file mode 100644
+index 00000000..72d0639d
+--- /dev/null
++++ b/test_simple.py
+@@ -0,0 +1,42 @@
++import numpy as np
++import xarray as xr
++
++# Test 1: Original issue - non-dimensional coordinate
++print("=== Test 1: Original issue - non-dimensional coordinate ===")
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(day=365 * da)
++ds = da.to_dataset(name="T")
++
++print("Original coordinates:", list(ds.coords.keys()))
++result = ds.coarsen(time=12).construct(time=("year", "month"))
++print("After coarsen.construct coordinates:", list(result.coords.keys()))
++print("Is 'day' still a coordinate?", 'day' in result.coords)
++print("Is 'day' a variable?", 'day' in result.data_vars)
++print()
++
++# Test 2: Multiple coordinates without naming conflicts
++print("=== Test 2: Multiple coordinates ===")
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(time_coord=np.arange(24), day_coord=365 * da)
++ds = da.to_dataset(name="T")
++
++print("Original coordinates:", list(ds.coords.keys()))
++result = ds.coarsen(time=12).construct(time=("year", "month"))
++print("After coarsen.construct coordinates:", list(result.coords.keys()))
++print("Is 'time_coord' still a coordinate?", 'time_coord' in result.coords)  # Should be True
++print("Is 'day_coord' still a coordinate?", 'day_coord' in result.coords)  # Should be True
++print()
++
++# Test 3: DataArray instead of Dataset
++print("=== Test 3: DataArray ===")
++da = xr.DataArray(np.arange(24), dims=["time"])
++da = da.assign_coords(day=365 * da)
++
++print("Original coordinates:", list(da.coords.keys()))
++result = da.coarsen(time=12).construct(time=("year", "month"))
++print("After coarsen.construct coordinates:", list(result.coords.keys()))
++print("Is 'day' still a coordinate?", 'day' in result.coords)
++print("Is 'day' a variable?", 'day' in result.data_vars)
++print()
++
++print("All tests completed successfully!")
+diff --git a/xarray/core/rolling.py b/xarray/core/rolling.py
+index c194ec08..55ba2bf1 100644
+--- a/xarray/core/rolling.py
++++ b/xarray/core/rolling.py
+@@ -972,8 +972,8 @@ class Coarsen(CoarsenArithmetic, Generic[T_Xarray]):
+                 reshaped[key] = (reshaped_dims, reshaped_var, attrs)
+             else:
+                 reshaped[key] = var
+-
+-        should_be_coords = set(window_dim) & set(self.obj.coords)
++        # Preserve all original coordinates, not just those in window_dim
++        should_be_coords = set(self.obj.coords.keys())
+         result = reshaped.set_coords(should_be_coords)
+         if isinstance(self.obj, DataArray):
+             return self.obj._from_temp_dataset(result)

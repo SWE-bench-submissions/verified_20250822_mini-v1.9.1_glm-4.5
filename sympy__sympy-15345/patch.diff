@@ -1,0 +1,314 @@
+diff --git a/debug_detailed.py b/debug_detailed.py
+new file mode 100644
+index 0000000000..a77938fdda
+--- /dev/null
++++ b/debug_detailed.py
+@@ -0,0 +1,42 @@
++from sympy import symbols, Max
++from sympy.printing.mathematica import MCodePrinter
++
++x = symbols('x')
++max_expr = Max(x, 2)
++printer = MCodePrinter()
++
++print(f"Max expression: {max_expr}")
++print(f"Max expression type: {type(max_expr)}")
++print(f"Max expression func: {max_expr.func}")
++print(f"Max expression func.__name__: {max_expr.func.__name__}")
++
++print(f"\nKnown functions in printer: {printer.known_functions}")
++print(f"Is Max in known functions: {'Max' in printer.known_functions}")
++
++if 'Max' in printer.known_functions:
++    max_entry = printer.known_functions['Max']
++    print(f"Max entry: {max_entry}")
++    cond, mfunc = max_entry[0]
++    print(f"Condition function: {cond}")
++    print(f"Mathematica function name: {mfunc}")
++    
++    # Test the condition function
++    try:
++        cond_result = cond(*max_expr.args)
++        print(f"Condition result: {cond_result}")
++    except Exception as e:
++        print(f"Error calling condition: {e}")
++
++# Try calling _print_Function directly
++try:
++    function_result = printer._print_Function(max_expr)
++    print(f"\n_print_Function result: {function_result}")
++except Exception as e:
++    print(f"Error with _print_Function: {e}")
++
++# Try calling doprint
++try:
++    doprint_result = printer.doprint(max_expr)
++    print(f"doprint result: {doprint_result}")
++except Exception as e:
++    print(f"Error with doprint: {e}")
+diff --git a/debug_dispatch.py b/debug_dispatch.py
+new file mode 100644
+index 0000000000..283d2e8062
+--- /dev/null
++++ b/debug_dispatch.py
+@@ -0,0 +1,37 @@
++from sympy import symbols, Max
++from sympy.printing.mathematica import MCodePrinter
++from sympy.printing.printer import Printer
++
++x = symbols('x')
++max_expr = Max(x, 2)
++printer = MCodePrinter()
++
++# Let's monkey patch the _print method to see what gets called
++original_print = printer._print
++
++def debug_print(expr, **kwargs):
++    print(f"\n_debug_print called with expr: {expr}")
++    print(f"expr type: {type(expr)}")
++    
++    classes = type(expr).__mro__
++    print(f"Classes in MRO: {[cls.__name__ for cls in classes]}")
++    
++    for cls in classes:
++        printmethod = '_print_' + cls.__name__
++        if hasattr(printer, printmethod):
++            print(f"Found method: {printmethod}")
++            result = getattr(printer, printmethod)(expr, **kwargs)
++            print(f"Method {printmethod} returned: {result}")
++            return result
++    
++    print("No specific method found, falling back to emptyPrinter")
++    return printer.emptyPrinter(expr)
++
++printer._print = debug_print
++
++print("Testing with patched _print method:")
++result = printer.doprint(max_expr)
++print(f"Final result: {result}")
++
++# Restore original method
++printer._print = original_print
+diff --git a/debug_lattice_op.py b/debug_lattice_op.py
+new file mode 100644
+index 0000000000..8da9f4b774
+--- /dev/null
++++ b/debug_lattice_op.py
+@@ -0,0 +1,29 @@
++from sympy import symbols, Max
++from sympy.printing.mathematica import MCodePrinter
++import inspect
++
++x = symbols('x')
++max_expr = Max(x, 2)
++printer = MCodePrinter()
++
++print(f"Max expression: {max_expr}")
++print(f"Max expression type: {type(max_expr)}")
++
++# Check if _print_LatticeOp method exists and what it does
++print(f"\nHas _print_LatticeOp: {hasattr(printer, '_print_LatticeOp')}")
++if hasattr(printer, '_print_LatticeOp'):
++    print(f"_print_LatticeOp source: {inspect.getsource(printer._print_LatticeOp)}")
++    
++    # Test calling _print_LatticeOp directly
++    try:
++        lattice_result = printer._print_LatticeOp(max_expr)
++        print(f"_print_LatticeOp result: {lattice_result}")
++    except Exception as e:
++        print(f"Error with _print_LatticeOp: {e}")
++
++# Test calling doprint
++try:
++    doprint_result = printer.doprint(max_expr)
++    print(f"\ndoprint result: {doprint_result}")
++except Exception as e:
++    print(f"Error with doprint: {e}")
+diff --git a/debug_max.py b/debug_max.py
+new file mode 100644
+index 0000000000..a0161f3360
+--- /dev/null
++++ b/debug_max.py
+@@ -0,0 +1,20 @@
++from sympy import symbols, Max, mathematica_code
++from sympy.printing.mathematica import MCodePrinter
++
++x = symbols('x')
++max_expr = Max(x, 2)
++
++print(f"Type of Max(x,2): {type(max_expr)}")
++print(f"Max(x,2).func: {max_expr.func}")
++print(f"Max(x,2).func.__name__: {max_expr.func.__name__}")
++
++# Test with the printer directly
++printer = MCodePrinter()
++print(f"Direct printer result: {printer.doprint(max_expr)}")
++
++# Check if it's using _print_Function
++try:
++    function_result = printer._print_Function(max_expr)
++    print(f"_print_Function result: {function_result}")
++except Exception as e:
++    print(f"Error with _print_Function: {e}")
+diff --git a/debug_method_resolution.py b/debug_method_resolution.py
+new file mode 100644
+index 0000000000..8f58ce73ac
+--- /dev/null
++++ b/debug_method_resolution.py
+@@ -0,0 +1,24 @@
++from sympy import symbols, Max
++from sympy.printing.mathematica import MCodePrinter
++
++x = symbols('x')
++max_expr = Max(x, 2)
++printer = MCodePrinter()
++
++# Check what method gets called
++print("Looking for _print_Max method...")
++for cls in printer.__class__.__mro__:
++    if hasattr(cls, '_print_Max'):
++        print(f"Found _print_Max in {cls.__name__}")
++        break
++else:
++    print("_print_Max not found in MRO")
++
++# Check what method actually gets called
++print("\nChecking method that gets called...")
++method = printer._get_method(max_expr.__class__)
++print(f"Method for Max: {method}")
++print(f"Method name: {method.__name__}")
++
++# Try to see what the method does
++print(f"Method result: {method(max_expr)}")
+diff --git a/debug_simple.py b/debug_simple.py
+new file mode 100644
+index 0000000000..5d5ee7e48e
+--- /dev/null
++++ b/debug_simple.py
+@@ -0,0 +1,22 @@
++from sympy import symbols, Max
++from sympy.printing.mathematica import MCodePrinter
++
++x = symbols('x')
++max_expr = Max(x, 2)
++printer = MCodePrinter()
++
++# Check the class hierarchy
++print("Class hierarchy for MCodePrinter:")
++for i, cls in enumerate(printer.__class__.__mro__):
++    print(f"{i}: {cls.__name__}")
++
++# Check if any class has _print_Max
++print("\nChecking for _print_Max in hierarchy:")
++for cls in printer.__class__.__mro__:
++    if hasattr(cls, '_print_Max'):
++        print(f"Found _print_Max in {cls.__name__}")
++        method = getattr(cls, '_print_Max')
++        print(f"Method source: {method}")
++
++# Check what happens when we print
++print(f"\nResult of doprint: {printer.doprint(max_expr)}")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..894e6dc526
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,6 @@
++from sympy import symbols, Max, mathematica_code
++
++x = symbols('x')
++result = mathematica_code(Max(x, 2))
++print(f"Result: {result}")
++print(f"Expected: Max[x,2]")
+diff --git a/sympy/printing/mathematica.py b/sympy/printing/mathematica.py
+index ea7e3a2d94..df824f6c39 100644
+--- a/sympy/printing/mathematica.py
++++ b/sympy/printing/mathematica.py
+@@ -3,6 +3,7 @@
+ """
+ 
+ from __future__ import print_function, division
++from sympy.utilities.iterables import default_sort_key
+ from sympy.printing.codeprinter import CodePrinter
+ from sympy.printing.str import StrPrinter
+ from sympy.printing.precedence import precedence
+@@ -93,6 +94,14 @@ def _print_list(self, expr):
+     _print_tuple = _print_list
+     _print_Tuple = _print_list
+ 
++    def _print_MinMaxBase(self, expr):
++        args = sorted(expr.args, key=default_sort_key)
++        return expr.func.__name__ + "[%s]" % ", ".join(self._print(arg) for arg in args)
++
++    def _print_LatticeOp(self, expr):
++        args = sorted(expr.args, key=default_sort_key)
++        return expr.func.__name__ + "[%s]" % ", ".join(self._print(arg) for arg in args)
++
+     def _print_Function(self, expr):
+         if expr.func.__name__ in self.known_functions:
+             cond_mfunc = self.known_functions[expr.func.__name__]
+diff --git a/temp_lattice_op.py b/temp_lattice_op.py
+new file mode 100644
+index 0000000000..2f945f7de4
+--- /dev/null
++++ b/temp_lattice_op.py
+@@ -0,0 +1,3 @@
++def _print_LatticeOp(self, expr):
++    args = sorted(expr.args, key=default_sort_key)
++    return expr.func.__name__ + "[%s]" % ", ".join(self._print(arg) for arg in args)
+diff --git a/temp_minmax_base.py b/temp_minmax_base.py
+new file mode 100644
+index 0000000000..bc8f5b7e38
+--- /dev/null
++++ b/temp_minmax_base.py
+@@ -0,0 +1,3 @@
++def _print_MinMaxBase(self, expr):
++    args = sorted(expr.args, key=default_sort_key)
++    return expr.func.__name__ + "[%s]" % ", ".join(self._print(arg) for arg in args)
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 0000000000..29d949aff0
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,20 @@
++from sympy import symbols, sin, cos, exp, log, Max, Min, mathematica_code
++
++x = symbols('x')
++
++# Test various functions to make sure nothing is broken
++print("Testing various functions:")
++print(f"sin(x): {mathematica_code(sin(x))}")
++print(f"cos(x): {mathematica_code(cos(x))}")
++print(f"exp(x): {mathematica_code(exp(x))}")
++print(f"log(x): {mathematica_code(log(x))}")
++
++# Test the fixed Max and Min functions
++print(f"\nTesting fixed functions:")
++print(f"Max(x, 2): {mathematica_code(Max(x, 2))}")
++print(f"Min(x, 2): {mathematica_code(Min(x, 2))}")
++
++# Test more complex expressions
++print(f"\nTesting complex expressions:")
++print(f"Max(sin(x), cos(x)): {mathematica_code(Max(sin(x), cos(x)))}")
++print(f"Min(exp(x), log(x)): {mathematica_code(Min(exp(x), log(x)))}")
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..c1df510ab5
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,15 @@
++from sympy import symbols, Max, Min, mathematica_code
++
++x = symbols('x')
++
++# Test Max with different arguments
++print("Testing Max with different arguments:")
++print(f"Max(x, 2): {mathematica_code(Max(x, 2))}")
++print(f"Max(2, x): {mathematica_code(Max(2, x))}")
++print(f"Max(x, 2, 3): {mathematica_code(Max(x, 2, 3))}")
++print(f"Max(x, y, z): {mathematica_code(Max(symbols('x'), symbols('y'), symbols('z')))}")
++
++# Test Min as well (should also work since it's also a MinMaxBase)
++print("\nTesting Min:")
++print(f"Min(x, 2): {mathematica_code(Min(x, 2))}")
++print(f"Min(2, x): {mathematica_code(Min(2, x))}")

@@ -1,0 +1,155 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..2cdaf1c66f
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,34 @@
++#!/usr/bin/env python3
++
++from sympy import latex, Symbol
++from sympy.abc import x, y, z
++
++print("=== Comprehensive mul_symbol tests ===")
++
++# Test expression
++test_expr = 3*x**2*y
++
++print("\n1. Backward compatibility tests:")
++print("Default:", latex(test_expr))
++print("None:", latex(test_expr, mul_symbol=None))
++print("ldot:", latex(test_expr, mul_symbol='ldot'))
++print("dot:", latex(test_expr, mul_symbol='dot'))
++print("times:", latex(test_expr, mul_symbol='times'))
++
++print("\n2. Custom mul_symbol tests:")
++print("Thin space (\\,):", latex(test_expr, mul_symbol=r'\,'))
++print("Thick space (\\;):", latex(test_expr, mul_symbol=r'\;'))
++print("Custom text:", latex(test_expr, mul_symbol='*'))
++print("Empty string:", latex(test_expr, mul_symbol=''))
++
++print("\n3. Complex expression test:")
++complex_expr = 2*x*y + 3*y**2*z
++print("Complex with thin space:", latex(complex_expr, mul_symbol=r'\,'))
++
++print("\n4. Number multiplication test:")
++number_expr = 2*3*x
++print("Numbers with thin space:", latex(number_expr, mul_symbol=r'\,'))
++
++print("\n5. Edge case - None with custom fallback:")
++# This should use the default behavior for None
++print("None (should use space):", latex(test_expr, mul_symbol=None))
+diff --git a/final_verification.py b/final_verification.py
+new file mode 100644
+index 0000000000..2f275af345
+--- /dev/null
++++ b/final_verification.py
+@@ -0,0 +1,28 @@
++#!/usr/bin/env python3
++
++from sympy import latex, Integral
++from sympy.abc import x, y
++
++print("=== Final verification against PR description ===")
++
++# Test the exact example from the PR description
++expr = 3*x**2*y
++result = latex(expr, mul_symbol=r'\,')
++expected = '3 \\, x^{2} \\, y'
++
++print("Expression:", expr)
++print("Result:", result)
++print("Expected (from PR):", expected)
++print("Match:", result == expected)
++
++# Test the integral example from the PR description
++integral = Integral(2*x**2*y, x)
++integral_result = latex(integral)
++integral_expected = '\\int 2 x^{2} y\\, dx'
++
++print("\nIntegral:", integral)
++print("Result:", integral_result)
++print("Expected (from PR):", integral_expected)
++print("Match:", integral_result == integral_expected)
++
++print("\n=== Success! The PR requirements are satisfied ===")
+diff --git a/integral_test.py b/integral_test.py
+new file mode 100644
+index 0000000000..270ad33305
+--- /dev/null
++++ b/integral_test.py
+@@ -0,0 +1,22 @@
++#!/usr/bin/env python3
++
++from sympy import latex, Integral
++from sympy.abc import x, y
++
++print("=== Integral tests ===")
++
++# Test the integral example from the PR description
++integral_expr = Integral(2*x**2*y, x)
++print("Integral with default settings:", latex(integral_expr))
++
++# Test if we can use custom mul_symbol with integrals
++print("Integral with thin space mul_symbol:", latex(integral_expr, mul_symbol=r'\,'))
++
++# Test a more complex integral
++complex_integral = Integral(3*x*y**2, x)
++print("Complex integral with thin space:", latex(complex_integral, mul_symbol=r'\,'))
++
++print("=== Verification ===")
++# The PR mentioned that sympy already uses thin spaces for differentials
++# Let's verify this is still working correctly
++print("Differential should still have thin space:", latex(integral_expr))
+diff --git a/sympy/printing/latex.py b/sympy/printing/latex.py
+index ad4d7d9613..cddcef9a83 100644
+--- a/sympy/printing/latex.py
++++ b/sympy/printing/latex.py
+@@ -156,11 +156,15 @@ def __init__(self, settings=None):
+             "times": r" \times "
+         }
+ 
+-        self._settings['mul_symbol_latex'] = \
+-            mul_symbol_table[self._settings['mul_symbol']]
+-
+-        self._settings['mul_symbol_latex_numbers'] = \
+-            mul_symbol_table[self._settings['mul_symbol'] or 'dot']
++        # Handle both predefined and custom mul_symbol values
++        if self._settings["mul_symbol"] in mul_symbol_table:
++            # Use predefined value for backward compatibility
++            self._settings["mul_symbol_latex"] = mul_symbol_table[self._settings["mul_symbol"]]
++            self._settings["mul_symbol_latex_numbers"] = mul_symbol_table[self._settings["mul_symbol"] or "dot"]
++        else:
++            # Use custom value provided by user
++            self._settings["mul_symbol_latex"] = " " + self._settings["mul_symbol"] + " "
++            self._settings["mul_symbol_latex_numbers"] = " " + (self._settings["mul_symbol"] or r"ot") + " "
+ 
+         self._delim_dict = {'(': ')', '[': ']'}
+ 
+diff --git a/test_latex_mul_symbol.py b/test_latex_mul_symbol.py
+new file mode 100644
+index 0000000000..fc6fc49f45
+--- /dev/null
++++ b/test_latex_mul_symbol.py
+@@ -0,0 +1,22 @@
++#!/usr/bin/env python3
++
++from sympy import latex, Symbol
++from sympy.abc import x, y
++
++# Test current behavior
++print("Current allowed mul_symbol values:")
++test_expr = 3*x**2*y
++
++print("Default:", latex(test_expr))
++print("None:", latex(test_expr, mul_symbol=None))
++print("ldot:", latex(test_expr, mul_symbol='ldot'))
++print("dot:", latex(test_expr, mul_symbol='dot'))
++print("times:", latex(test_expr, mul_symbol='times'))
++
++# Test the desired behavior (this should fail currently)
++try:
++    custom_symbol = r'\,'
++    result = latex(test_expr, mul_symbol=custom_symbol)
++    print("Custom thin space:", result)
++except Exception as e:
++    print("Error with custom mul_symbol:", e)

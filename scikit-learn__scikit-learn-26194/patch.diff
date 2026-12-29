@@ -1,0 +1,101 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 000000000..3e488f10d
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,16 @@
++import numpy as np
++from sklearn.metrics import roc_curve
++
++# Test with probability estimates (should be between 0 and 1)
++rng = np.random.RandomState(42)
++y_true = rng.randint(0, 2, size=10)
++y_score = rng.rand(10)  # Random probabilities between 0 and 1
++
++print("y_score (probability estimates):", y_score)
++print("y_score min:", y_score.min(), "y_score max:", y_score.max())
++
++fpr, tpr, thresholds = roc_curve(y_true, y_score)
++print("\nThresholds:", thresholds)
++print("Thresholds min:", thresholds.min(), "Thresholds max:", thresholds.max())
++print("Any threshold > 1:", (thresholds > 1).any())
++print("Any threshold < 0:", (thresholds < 0).any())
+diff --git a/sklearn/metrics/_ranking.py b/sklearn/metrics/_ranking.py
+index 0cdead923..6b35b294b 100644
+--- a/sklearn/metrics/_ranking.py
++++ b/sklearn/metrics/_ranking.py
+@@ -1083,7 +1083,12 @@ def roc_curve(
+     # to make sure that the curve starts at (0, 0)
+     tps = np.r_[0, tps]
+     fps = np.r_[0, fps]
+-    thresholds = np.r_[thresholds[0] + 1, thresholds]
++    # If all thresholds are <= 1 (e.g., probability estimates),
++    # we should not exceed 1 when adding the extra threshold position
++    if thresholds.max() <= 1:
++        thresholds = np.r_[1.0, thresholds]
++    else:
++        thresholds = np.r_[thresholds[0] + 1, thresholds]
+ 
+     if fps[-1] <= 0:
+         warnings.warn(
+diff --git a/test_edge_case.py b/test_edge_case.py
+new file mode 100644
+index 000000000..dfeba3513
+--- /dev/null
++++ b/test_edge_case.py
+@@ -0,0 +1,13 @@
++import numpy as np
++from sklearn.metrics import roc_curve
++
++# Test edge case where all scores are 1.0
++y_true = np.array([0, 1, 0, 1])
++y_score = np.array([1.0, 1.0, 1.0, 1.0])
++
++print("y_score (all 1.0):", y_score)
++
++fpr, tpr, thresholds = roc_curve(y_true, y_score)
++print("\nThresholds:", thresholds)
++print("Thresholds min:", thresholds.min(), "Thresholds max:", thresholds.max())
++print("Any threshold > 1:", (thresholds > 1).any())
+diff --git a/test_mixed_case.py b/test_mixed_case.py
+new file mode 100644
+index 000000000..ddd1af8e0
+--- /dev/null
++++ b/test_mixed_case.py
+@@ -0,0 +1,15 @@
++import numpy as np
++from sklearn.metrics import roc_curve
++
++# Test with mixed values including some at 1.0
++rng = np.random.RandomState(42)
++y_true = rng.randint(0, 2, size=10)
++y_score = np.array([0.2, 0.5, 1.0, 0.8, 1.0, 0.3, 0.9, 0.1, 1.0, 0.7])
++
++print("y_score (mixed with 1.0 values):", y_score)
++print("y_score min:", y_score.min(), "y_score max:", y_score.max())
++
++fpr, tpr, thresholds = roc_curve(y_true, y_score)
++print("\nThresholds:", thresholds)
++print("Thresholds min:", thresholds.min(), "Thresholds max:", thresholds.max())
++print("Any threshold > 1:", (thresholds > 1).any())
+diff --git a/test_non_probability.py b/test_non_probability.py
+new file mode 100644
+index 000000000..bbca6ff8f
+--- /dev/null
++++ b/test_non_probability.py
+@@ -0,0 +1,15 @@
++import numpy as np
++from sklearn.metrics import roc_curve
++
++# Test with non-probability scores (can exceed 1)
++rng = np.random.RandomState(42)
++y_true = rng.randint(0, 2, size=10)
++y_score = rng.rand(10) * 3  # Scale to 0-3 range (not probabilities)
++
++print("y_score (non-probability estimates):", y_score)
++print("y_score min:", y_score.min(), "y_score max:", y_score.max())
++
++fpr, tpr, thresholds = roc_curve(y_true, y_score)
++print("\nThresholds:", thresholds)
++print("Thresholds min:", thresholds.min(), "Thresholds max:", thresholds.max())
++print("First threshold should be max + 1:", thresholds[0], "vs", y_score.max() + 1)

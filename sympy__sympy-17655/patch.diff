@@ -1,0 +1,432 @@
+diff --git a/add_rmul_method.py b/add_rmul_method.py
+new file mode 100644
+index 0000000000..c7925f09c3
+--- /dev/null
++++ b/add_rmul_method.py
+@@ -0,0 +1,18 @@
++import re
++
++# Read the file
++with open('sympy/geometry/point.py', 'r') as f:
++    content = f.read()
++
++# Find the end of __mul__ method and insert __rmul__ after it
++pattern = r'(def __mul__\(self, factor\):.*?return Point\(coords, evaluate=False\))'
++replacement = r'\1\n\n    def __rmul__(self, factor):\n        """Multiply point\'s coordinates by a factor (right multiplication).\n        \n        This method enables factor * point syntax in addition to point * factor.\n        """\n        return self.__mul__(factor)'
++
++# Use DOTALL flag to match across newlines
++new_content = re.sub(pattern, replacement, content, flags=re.DOTALL)
++
++# Write back to file
++with open('sympy/geometry/point.py', 'w') as f:
++    f.write(new_content)
++
++print("Added __rmul__ method successfully")
+diff --git a/debug_rmul.py b/debug_rmul.py
+new file mode 100644
+index 0000000000..ad3bd1b7f8
+--- /dev/null
++++ b/debug_rmul.py
+@@ -0,0 +1,32 @@
++from sympy import geometry as ge
++import sympy
++
++point2 = ge.Point(1,1)
++
++print("Testing __rmul__ with different types:")
++print("Has __rmul__:", hasattr(point2, '__rmul__'))
++
++try:
++    result = point2.__rmul__(3)
++    print("point2.__rmul__(3):", result, type(result))
++except Exception as e:
++    print("Error in point2.__rmul__(3):", e)
++
++try:
++    result = point2.__rmul__(sympy.sympify(3))
++    print("point2.__rmul__(sympy.sympify(3)):", result, type(result))
++except Exception as e:
++    print("Error in point2.__rmul__(sympy.sympify(3)):", e)
++
++print("\nTesting direct multiplication:")
++try:
++    result = 3 * point2
++    print("3 * point2:", result, type(result))
++except Exception as e:
++    print("Error in 3 * point2:", e)
++
++try:
++    result = sympy.sympify(3) * point2
++    print("sympy.sympify(3) * point2:", result, type(result))
++except Exception as e:
++    print("Error in sympy.sympify(3) * point2:", e)
+diff --git a/debug_sympify.py b/debug_sympify.py
+new file mode 100644
+index 0000000000..57e05e0c65
+--- /dev/null
++++ b/debug_sympify.py
+@@ -0,0 +1,22 @@
++from sympy import geometry as ge
++import sympy
++
++point2 = ge.Point(1,1)
++sympified_2 = sympy.sympify(2.0)
++
++print("Type of sympy.sympify(2.0):", type(sympified_2))
++print("Type of 2.0:", type(2.0))
++
++print("\nChecking methods on sympified_2:")
++print("Has __mul__:", hasattr(sympified_2, '__mul__'))
++print("Has __rmul__:", hasattr(sympified_2, '__rmul__'))
++
++print("\nTesting multiplication order:")
++result1 = point2 * sympified_2
++print("point2 * sympified_2:", type(result1), result1)
++
++result2 = sympified_2 * point2
++print("sympified_2 * point2:", type(result2), result2)
++
++print("\nChecking MRO of sympified_2:")
++print(type(sympified_2).__mro__)
+diff --git a/debug_test.py b/debug_test.py
+new file mode 100644
+index 0000000000..1034309587
+--- /dev/null
++++ b/debug_test.py
+@@ -0,0 +1,30 @@
++from sympy import geometry as ge
++import sympy
++
++point1 = ge.Point(0,0)
++point2 = ge.Point(1,1)
++
++print("Testing direct multiplication:")
++print("point2 * 2.0:", point2 * 2.0)
++print("2.0 * point2:", 2.0 * point2)
++
++print("\nTesting with sympify:")
++print("point2 * sympy.sympify(2.0):", point2 * sympy.sympify(2.0))
++print("sympy.sympify(2.0) * point2:", sympy.sympify(2.0) * point2)
++
++print("\nChecking if __rmul__ method exists:")
++print(hasattr(point2, '__rmul__'))
++print(point2.__rmul__)
++
++print("\nTesting the problematic expressions:")
++try:
++    result1 = point1 + point2 * sympy.sympify(2.0)
++    print("point1 + point2 * sympy.sympify(2.0):", result1)
++except Exception as e:
++    print("Error in point1 + point2 * sympy.sympify(2.0):", e)
++
++try:
++    result2 = point1 + sympy.sympify(2.0) * point2
++    print("point1 + sympy.sympify(2.0) * point2:", result2)
++except Exception as e:
++    print("Error in point1 + sympy.sympify(2.0) * point2:", e)
+diff --git a/final_test.py b/final_test.py
+new file mode 100644
+index 0000000000..0f1a1820d9
+--- /dev/null
++++ b/final_test.py
+@@ -0,0 +1,30 @@
++from sympy import geometry as ge
++import sympy
++
++point1 = ge.Point(0,0)
++point2 = ge.Point(1,1)
++
++# Test the original issue
++result1 = point1 + point2 * sympy.sympify(2.0)
++result2 = point1 + sympy.sympify(2.0) * point2
++
++print("Original issue test:")
++print("point1 + point2 * sympy.sympify(2.0):", result1)
++print("point1 + sympy.sympify(2.0) * point2:", result2)
++print("Results are equal:", result1 == result2)
++
++# Test with different values
++point3 = ge.Point(3,4)
++result3 = point3 + point2 * sympy.sympify(3.0)
++result4 = point3 + sympy.sympify(3.0) * point2
++
++print("\nAdditional test with different values:")
++print("point3 + point2 * sympy.sympify(3.0):", result3)
++print("point3 + sympy.sympify(3.0) * point2:", result4)
++print("Results are equal:", result3 == result4)
++
++# Test that basic functionality still works
++print("\nBasic functionality test:")
++print("point2 + point3:", point2 + point3)
++print("point2 * 2:", point2 * 2)
++print("2 * point2:", 2 * point2)
+diff --git a/fix_rmul_method.py b/fix_rmul_method.py
+new file mode 100644
+index 0000000000..61fd0102a9
+--- /dev/null
++++ b/fix_rmul_method.py
+@@ -0,0 +1,31 @@
++import re
++
++# Read the file
++with open('sympy/geometry/point.py', 'r') as f:
++    content = f.read()
++
++# Find and replace the __rmul__ method
++old_rmul = r'''    def __rmul__(self, factor):
++        """Multiply point's coordinates by a factor (right multiplication).
++        
++        This method enables factor * point syntax in addition to point * factor.
++        """
++        return self.__mul__(factor)'''
++
++new_rmul = '''    def __rmul__(self, factor):
++        """Multiply point's coordinates by a factor (right multiplication).
++        
++        This method enables factor * point syntax in addition to point * factor.
++        """
++        factor = sympify(factor)
++        coords = [simplify(x*factor) for x in self.args]
++        return Point(coords, evaluate=False)'''
++
++# Replace the method
++new_content = content.replace(old_rmul, new_rmul)
++
++# Write back to file
++with open('sympy/geometry/point.py', 'w') as f:
++    f.write(new_content)
++
++print("Fixed __rmul__ method")
+diff --git a/modify_add_method.py b/modify_add_method.py
+new file mode 100644
+index 0000000000..2204815459
+--- /dev/null
++++ b/modify_add_method.py
+@@ -0,0 +1,110 @@
++import re
++
++# Read the file
++with open('sympy/geometry/point.py', 'r') as f:
++    content = f.read()
++
++# Find the __add__ method and modify it to handle Mul objects
++old_add_method = r'''    def __add__(self, other):
++        """Add other to self by incrementing self's coordinates by
++        those of other.
++
++        Notes
++        =====
++
++        >>> from sympy.geometry.point import Point
++
++        When sequences of coordinates are passed to Point methods, they
++        are converted to a Point internally. This __add__ method does
++        not do that so if floating point values are used, a floating
++        point result (in terms of SymPy Floats) will be returned.
++
++        >>> Point(1, 2) + \(.1, .2\)
++        Point2D\(1.1, 2.2\)
++
++        If this is not desired, the `translate` method can be used or
++        another Point can be added:
++
++        >>> Point\(1, 2\).translate\(.1, .2\)
++        Point2D\(11/10, 11/5\)
++        >>> Point\(1, 2\) + Point\(.1, .2\)
++        Point2D\(11/10, 11/5\)
++
++        See Also
++        ========
++
++        sympy.geometry.point.Point.translate
++
++        """
++        try:
++            s, o = Point._normalize_dimension\(self, Point\(other, evaluate=False\)\)
++        except TypeError:
++            raise GeometryError\("Don't know how to add {} and a Point object".format\(other\)\)
++
++        coords = \[simplify\(a \+ b\) for a, b in zip\(s, o\)\]
++        return Point\(coords, evaluate=False\)'''
++
++new_add_method = '''    def __add__(self, other):
++        """Add other to self by incrementing self's coordinates by
++        those of other.
++
++        Notes
++        =====
++
++        >>> from sympy.geometry.point import Point
++
++        When sequences of coordinates are passed to Point methods, they
++        are converted to a Point internally. This __add__ method does
++        not do that so if floating point values are used, a floating
++        point result (in terms of SymPy Floats) will be returned.
++
++        >>> Point(1, 2) + (.1, .2)
++        Point2D(1.1, 2.2)
++
++        If this is not desired, the `translate` method can be used or
++        another Point can be added:
++
++        >>> Point(1, 2).translate(.1, .2)
++        Point2D(11/10, 11/5)
++        >>> Point(1, 2) + Point(.1, .2)
++        Point2D(11/10, 11/5)
++
++        See Also
++        ========
++
++        sympy.geometry.point.Point.translate
++
++        """
++        # Handle Mul objects that contain a Point (e.g., 2.0*Point2D(1, 1))
++        from sympy.core.mul import Mul
++        if isinstance(other, Mul):
++            # Check if one of the factors is a Point
++            args = other.args
++            point_factor = None
++            scalar_factor = 1
++            for arg in args:
++                if isinstance(arg, Point):
++                    point_factor = arg
++                else:
++                    scalar_factor *= arg
++            
++            if point_factor is not None:
++                # Multiply the Point by the scalar and use that as other
++                other = point_factor * scalar_factor
++        
++        try:
++            s, o = Point._normalize_dimension(self, Point(other, evaluate=False))
++        except TypeError:
++            raise GeometryError("Don't know how to add {} and a Point object".format(other))
++
++        coords = [simplify(a + b) for a, b in zip(s, o)]
++        return Point(coords, evaluate=False)'''
++
++# Replace the method
++new_content = content.replace(old_add_method, new_add_method)
++
++# Write back to file
++with open('sympy/geometry/point.py', 'w') as f:
++    f.write(new_content)
++
++print("Modified __add__ method to handle Mul objects")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..eca6b50af7
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,19 @@
++from sympy import geometry as ge
++import sympy
++
++point1 = ge.Point(0,0)
++point2 = ge.Point(1,1)
++
++print("Testing point1 + point2 * sympy.sympify(2.0):")
++try:
++    result1 = point1 + point2 * sympy.sympify(2.0)
++    print("Success:", result1)
++except Exception as e:
++    print("Error:", e)
++
++print("\nTesting point1 + sympy.sympify(2.0) * point2:")
++try:
++    result2 = point1 + sympy.sympify(2.0) * point2
++    print("Success:", result2)
++except Exception as e:
++    print("Error:", e)
+diff --git a/rmul_method.txt b/rmul_method.txt
+new file mode 100644
+index 0000000000..d02eb93a9c
+--- /dev/null
++++ b/rmul_method.txt
+@@ -0,0 +1,6 @@
++    def __rmul__(self, factor):
++        """Multiply point's coordinates by a factor (right multiplication).
++        
++        This method enables factor * point syntax in addition to point * factor.
++        """
++        return self.__mul__(factor)
+diff --git a/sympy/geometry/point.py b/sympy/geometry/point.py
+index 7c978c47be..d0851f12af 100644
+--- a/sympy/geometry/point.py
++++ b/sympy/geometry/point.py
+@@ -213,6 +213,23 @@ def __add__(self, other):
+         sympy.geometry.point.Point.translate
+ 
+         """
++
++        # Handle Mul objects that contain a Point (e.g., 2.0*Point2D(1, 1))
++        from sympy.core.mul import Mul
++        if isinstance(other, Mul):
++            # Check if one of the factors is a Point
++            args = other.args
++            point_factor = None
++            scalar_factor = 1
++            for arg in args:
++                if isinstance(arg, Point):
++                    point_factor = arg
++                else:
++                    scalar_factor *= arg
++            
++            if point_factor is not None:
++                # Multiply the Point by the scalar and use that as other
++                other = point_factor * scalar_factor
+         try:
+             s, o = Point._normalize_dimension(self, Point(other, evaluate=False))
+         except TypeError:
+@@ -278,6 +295,15 @@ def __mul__(self, factor):
+         coords = [simplify(x*factor) for x in self.args]
+         return Point(coords, evaluate=False)
+ 
++    def __rmul__(self, factor):
++        """Multiply point's coordinates by a factor (right multiplication).
++        
++        This method enables factor * point syntax in addition to point * factor.
++        """
++        factor = sympify(factor)
++        coords = [simplify(x*factor) for x in self.args]
++        return Point(coords, evaluate=False)
++
+     def __neg__(self):
+         """Negate the point."""
+         coords = [-x for x in self.args]
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..ce4d46b0bc
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,30 @@
++from sympy import geometry as ge
++import sympy
++
++point1 = ge.Point(0,0)
++point2 = ge.Point(1,1)
++point3 = ge.Point(2,3)
++
++print("Testing basic functionality:")
++print("point2 + point3:", point2 + point3)
++print("point2 * 3:", point2 * 3)
++print("3 * point2:", 3 * point2)
++
++print("\nTesting with different scalar types:")
++print("point2 * 2.5:", point2 * 2.5)
++print("2.5 * point2:", 2.5 * point2)
++print("point2 * sympy.S(2):", point2 * sympy.S(2))
++print("sympy.S(2) * point2:", sympy.S(2) * point2)
++
++print("\nTesting the original issue:")
++print("point1 + point2 * sympy.sympify(2.0):", point1 + point2 * sympy.sympify(2.0))
++print("point1 + sympy.sympify(2.0) * point2:", point1 + sympy.sympify(2.0) * point2)
++
++print("\nTesting more complex expressions:")
++print("point1 + point2 * 3 + point3:", point1 + point2 * 3 + point3)
++print("point1 + 3 * point2 + point3:", point1 + 3 * point2 + point3)
++
++print("\nTesting with symbolic scalars:")
++x = sympy.Symbol('x')
++print("point2 * x:", point2 * x)
++print("x * point2:", x * point2)

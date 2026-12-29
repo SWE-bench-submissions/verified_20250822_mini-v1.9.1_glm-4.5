@@ -1,0 +1,822 @@
+diff --git a/debug_issue.py b/debug_issue.py
+new file mode 100644
+index 000000000..ef9e347b3
+--- /dev/null
++++ b/debug_issue.py
+@@ -0,0 +1,134 @@
++#!/usr/bin/env python3
++"""
++Debug script to understand the field parsing issue.
++"""
++
++import tempfile
++import os
++import sys
++
++# Add the current directory to Python path so we can import sphinx modules
++sys.path.insert(0, '.')
++
++from sphinx.ext.napoleon.docstring import GoogleDocstring
++from sphinx.ext.autodoc.typehints import augment_descriptions_with_types
++from docutils import nodes
++from sphinx import addnodes
++
++def debug_napoleon_processing():
++    """Debug how Napoleon processes the Returns section."""
++    
++    # Test docstring
++    docstring = '''Description.
++    
++Parameters:
++    param1: First parameter.
++    param2: Second parameter.
++    
++Returns:
++    The returned value.
++'''
++    
++    print("=== Testing Napoleon Processing ===")
++    print("Original docstring:")
++    print(docstring)
++    
++    # Process with Napoleon
++    config = type('Config', (), {
++        'napoleon_use_param': True,
++        'napoleon_use_rtype': True,
++        'napoleon_use_ivar': False,
++        'napoleon_type_aliases': {},
++        'napoleon_attr_annotations': True,
++        'napoleon_custom_sections': None,
++        'napoleon_use_admonition_for_examples': False,
++        'napoleon_use_admonition_for_notes': False,
++        'napoleon_use_admonition_for_references': False,
++        'napoleon_use_admonition_for_returns': False,
++        'napoleon_use_admonition_for_yields': False,
++        'napoleon_include_private_with_doc': False,
++        'napoleon_include_special_with_doc': False,
++        'napoleon_use_keyword': True,
++        'napoleon_use_param': True,
++        'napoleon_use_rtype': True,
++        'napoleon_use_ivar': True,
++        'napoleon_type_aliases': {},
++        'napoleon_attr_annotations': True,
++        'napoleon_custom_sections': None,
++    })()
++    
++    napoleon_docstring = GoogleDocstring(docstring, config)
++    parsed_lines = napoleon_docstring.lines()
++    
++    print("\nParsed Napoleon output:")
++    for line in parsed_lines:
++        print(repr(line))
++    
++    return parsed_lines
++
++def debug_autodoc_processing():
++    """Debug how autodoc processes the fields."""
++    
++    print("\n=== Testing Autodoc Processing ===")
++    
++    # Create a mock field list similar to what Napoleon would create
++    field_list = nodes.field_list()
++    
++    # Add a returns field (as Napoleon would create it)
++    returns_field = nodes.field()
++    returns_field += nodes.field_name('', 'returns')
++    returns_field += nodes.field_body('', nodes.paragraph('', 'The returned value.'))
++    field_list += returns_field
++    
++    print("Field list content:")
++    for field in field_list:
++        field_name = field[0].astext()
++        print(f"Field name: {repr(field_name)}")
++    
++    # Test augment_descriptions_with_types function
++    annotations = {
++        'return': 'str'  # Mock return type annotation
++    }
++    
++    print(f"\nAnnotations: {annotations}")
++    
++    # Check what has_description and has_type would contain
++    has_description = set()
++    has_type = set()
++    
++    for field in field_list:
++        field_name = field[0].astext()
++        parts = field_name.split()
++        if parts:
++            print(f"Processing field: {parts}")
++            if parts[0] == 'param':
++                if len(parts) == 2:
++                    has_description.add(parts[1])
++                elif len(parts) > 2:
++                    name = ' '.join(parts[2:])
++                    has_description.add(name)
++                    has_type.add(name)
++            elif parts[0] == 'type':
++                name = ' '.join(parts[1:])
++                has_type.add(name)
++            elif parts[0] in ["return", "returns"]:
++                has_description.add('return')
++                print(f"Added 'return' to has_description")
++            elif parts[0] == 'rtype':
++                has_type.add('return')
++    
++    print(f"has_description: {has_description}")
++    print(f"has_type: {has_type}")
++    
++    # Check if rtype would be added
++    if 'return' in annotations:
++        if 'return' in has_description and 'return' not in has_type:
++            print("✓ Would add rtype field")
++        else:
++            print("✗ Would NOT add rtype field")
++            print(f"  'return' in has_description: {'return' in has_description}")
++            print(f"  'return' not in has_type: {'return' not in has_type}")
++
++if __name__ == "__main__":
++    debug_napoleon_processing()
++    debug_autodoc_processing()
+diff --git a/setup.py b/setup.py
+index 2b4504101..d865b8b37 100644
+--- a/setup.py
++++ b/setup.py
+@@ -15,22 +15,22 @@ if sys.version_info < (3, 6):
+     sys.exit(1)
+ 
+ install_requires = [
+-    'sphinxcontrib-applehelp',
+-    'sphinxcontrib-devhelp',
++    'sphinxcontrib-applehelp<=1.0.7',
++    'sphinxcontrib-devhelp<=1.0.5',
+     'sphinxcontrib-jsmath',
+-    'sphinxcontrib-htmlhelp>=2.0.0',
+-    'sphinxcontrib-serializinghtml>=1.1.5',
+-    'sphinxcontrib-qthelp',
+-    'Jinja2>=2.3',
++    'sphinxcontrib-htmlhelp>=2.0.0,<=2.0.4',
++    'sphinxcontrib-serializinghtml>=1.1.5,<=1.1.9',
++    'sphinxcontrib-qthelp<=1.0.6',
++    'Jinja2<3.0',
+     'Pygments>=2.0',
+     'docutils>=0.14,<0.18',
+     'snowballstemmer>=1.1',
+     'babel>=1.3',
+-    'alabaster>=0.7,<0.8',
++    'alabaster>=0.7,<0.7.12',
+     'imagesize',
+     'requests>=2.5.0',
+     'setuptools',
+-    'packaging',
++    'packaging', 'markupsafe<=2.0.1',
+ ]
+ 
+ extras_require = {
+diff --git a/sphinx/ext/autodoc/typehints.py b/sphinx/ext/autodoc/typehints.py
+index af4b47bb0..4b9e30cb4 100644
+--- a/sphinx/ext/autodoc/typehints.py
++++ b/sphinx/ext/autodoc/typehints.py
+@@ -149,7 +149,7 @@ def augment_descriptions_with_types(
+         elif parts[0] == 'type':
+             name = ' '.join(parts[1:])
+             has_type.add(name)
+-        elif parts[0] == 'return':
++        elif parts[0] in ["return", "returns"]:
+             has_description.add('return')
+         elif parts[0] == 'rtype':
+             has_type.add('return')
+diff --git a/test_napoleon_autodoc_integration.py b/test_napoleon_autodoc_integration.py
+new file mode 100644
+index 000000000..0097c426d
+--- /dev/null
++++ b/test_napoleon_autodoc_integration.py
+@@ -0,0 +1,120 @@
++#!/usr/bin/env python3
++"""
++Test for the integration between Napoleon Google-style docstrings and 
++autodoc_typehints_description_target.
++"""
++
++import tempfile
++import os
++import subprocess
++
++def create_test_files():
++    """Create test files for the integration test."""
++    
++    # Create a temporary directory
++    test_dir = tempfile.mkdtemp()
++    print(f"Created test directory: {test_dir}")
++    
++    # Create a Python module with a function that has Google-style docstring and type annotations
++    module_content = '''
++def test_function(param1: str, param2: int) -> str:
++    """
++    Description.
++    
++    Parameters:
++        param1: First parameter.
++        param2: Second parameter.
++        
++    Returns:
++        The returned value.
++    """
++    return "result"
++'''
++    
++    with open(os.path.join(test_dir, 'test_module.py'), 'w') as f:
++        f.write(module_content)
++    
++    # Create conf.py with the configuration that was problematic
++    conf_content = '''
++extensions = ['sphinx.ext.autodoc', 'sphinx.ext.napoleon']
++
++# Autodoc settings
++autodoc_typehints = "description"
++autodoc_typehints_description_target = "documented"
++
++# Napoleon settings
++napoleon_numpy_docstring = False
++napoleon_google_docstring = True
++'''
++    
++    with open(os.path.join(test_dir, 'conf.py'), 'w') as f:
++        f.write(conf_content)
++    
++    # Create index.rst
++    index_content = '''
++Test Documentation
++=================
++
++.. automodule:: test_module
++   :members:
++'''
++    
++    with open(os.path.join(test_dir, 'index.rst'), 'w') as f:
++        f.write(index_content)
++    
++    return test_dir
++
++def test_integration():
++    """Test the integration between Napoleon and autodoc typehints."""
++    
++    test_dir = create_test_files()
++    
++    try:
++        # Run sphinx-build
++        build_dir = os.path.join(test_dir, '_build')
++        result = subprocess.run([
++            'python', '-m', 'sphinx', 
++            '-b', 'html',
++            test_dir, build_dir
++        ], capture_output=True, text=True, cwd=test_dir)
++        
++        print("Sphinx build return code:", result.returncode)
++        if result.returncode != 0:
++            print("Sphinx build stderr:", result.stderr)
++            return False
++        
++        # Check if the HTML file was created and examine its content
++        html_file = os.path.join(build_dir, 'index.html')
++        if not os.path.exists(html_file):
++            print("HTML file was not generated")
++            return False
++        
++        with open(html_file, 'r') as f:
++            html_content = f.read()
++            
++        # Check if both Returns description AND Return type are present
++        has_returns_description = "Returns" in html_content and "The returned value" in html_content
++        has_return_type = "Return type" in html_content and "str" in html_content
++        
++        print(f"Has Returns description: {has_returns_description}")
++        print(f"Has Return type: {has_return_type}")
++        
++        if has_returns_description and has_return_type:
++            print("✓ SUCCESS: Both Returns description and Return type are present")
++            return True
++        else:
++            print("✗ FAILURE: Missing either Returns description or Return type")
++            return False
++            
++    except Exception as e:
++        print(f"Error during test: {e}")
++        return False
++    finally:
++        # Clean up
++        import shutil
++        shutil.rmtree(test_dir)
++        print(f"Cleaned up test directory: {test_dir}")
++
++if __name__ == "__main__":
++    success = test_integration()
++    exit(0 if success else 1)
+diff --git a/test_reproduce_issue.py b/test_reproduce_issue.py
+new file mode 100644
+index 000000000..f8078f5c6
+--- /dev/null
++++ b/test_reproduce_issue.py
+@@ -0,0 +1,111 @@
++#!/usr/bin/env python3
++"""
++Test script to reproduce the issue with autodoc_typehints_description_target
++not working with Napoleon Google-style docstrings.
++"""
++
++import tempfile
++import os
++import subprocess
++
++def create_test_files():
++    """Create test files to reproduce the issue."""
++    
++    # Create a temporary directory
++    test_dir = tempfile.mkdtemp()
++    print(f"Created test directory: {test_dir}")
++    
++    # Create a Python module with a function that has Google-style docstring
++    module_content = '''
++def test_function(param1, param2):
++    """
++    Description.
++    
++    Parameters:
++        param1: First parameter.
++        param2: Second parameter.
++        
++    Returns:
++        The returned value.
++    """
++    return "result"
++'''
++    
++    with open(os.path.join(test_dir, 'test_module.py'), 'w') as f:
++        f.write(module_content)
++    
++    # Create conf.py with the problematic configuration
++    conf_content = '''
++extensions = ['sphinx.ext.autodoc', 'sphinx.ext.napoleon']
++
++# Autodoc settings
++autodoc_typehints = "description"
++autodoc_typehints_description_target = "documented"
++
++# Napoleon settings
++napoleon_numpy_docstring = False
++napoleon_google_docstring = True
++'''
++    
++    with open(os.path.join(test_dir, 'conf.py'), 'w') as f:
++        f.write(conf_content)
++    
++    # Create index.rst
++    index_content = '''
++Test Documentation
++=================
++
++.. automodule:: test_module
++   :members:
++'''
++    
++    with open(os.path.join(test_dir, 'index.rst'), 'w') as f:
++        f.write(index_content)
++    
++    return test_dir
++
++def run_sphinx_build(test_dir):
++    """Run sphinx-build to generate documentation."""
++    try:
++        # Change to test directory and run sphinx-build
++        build_dir = os.path.join(test_dir, '_build')
++        result = subprocess.run([
++            'python', '-m', 'sphinx', 
++            '-b', 'html',
++            test_dir, build_dir
++        ], capture_output=True, text=True, cwd=test_dir)
++        
++        print("Sphinx build stdout:")
++        print(result.stdout)
++        print("Sphinx build stderr:")
++        print(result.stderr)
++        print(f"Return code: {result.returncode}")
++        
++        # Check if the HTML file was created and examine its content
++        html_file = os.path.join(build_dir, 'index.html')
++        if os.path.exists(html_file):
++            with open(html_file, 'r') as f:
++                html_content = f.read()
++                print("Generated HTML content:")
++                print(html_content)
++                
++                # Check if return type is present
++                if 'rtype' in html_content or 'return type' in html_content.lower():
++                    print("✓ Return type is present in documentation")
++                else:
++                    print("✗ Return type is missing from documentation")
++        else:
++            print("HTML file was not generated")
++            
++    except Exception as e:
++        print(f"Error running sphinx-build: {e}")
++
++if __name__ == "__main__":
++    test_dir = create_test_files()
++    try:
++        run_sphinx_build(test_dir)
++    finally:
++        # Clean up
++        import shutil
++        shutil.rmtree(test_dir)
++        print(f"Cleaned up test directory: {test_dir}")
+diff --git a/test_return_only_annotation.py b/test_return_only_annotation.py
+new file mode 100644
+index 000000000..caf31c164
+--- /dev/null
++++ b/test_return_only_annotation.py
+@@ -0,0 +1,120 @@
++#!/usr/bin/env python3
++"""
++Test script with only return type annotation.
++"""
++
++import tempfile
++import os
++import subprocess
++
++def create_test_files():
++    """Create test files to reproduce the issue."""
++    
++    # Create a temporary directory
++    test_dir = tempfile.mkdtemp()
++    print(f"Created test directory: {test_dir}")
++    
++    # Create a Python module with a function that has only return type annotation
++    module_content = '''
++def test_function(param1, param2) -> str:
++    """
++    Description.
++    
++    Parameters:
++        param1: First parameter.
++        param2: Second parameter.
++        
++    Returns:
++        The returned value.
++    """
++    return "result"
++'''
++    
++    with open(os.path.join(test_dir, 'test_module.py'), 'w') as f:
++        f.write(module_content)
++    
++    # Create conf.py with the problematic configuration
++    conf_content = '''
++extensions = ['sphinx.ext.autodoc', 'sphinx.ext.napoleon']
++
++# Autodoc settings
++autodoc_typehints = "description"
++autodoc_typehints_description_target = "documented"
++
++# Napoleon settings
++napoleon_numpy_docstring = False
++napoleon_google_docstring = True
++'''
++    
++    with open(os.path.join(test_dir, 'conf.py'), 'w') as f:
++        f.write(conf_content)
++    
++    # Create index.rst
++    index_content = '''
++Test Documentation
++=================
++
++.. automodule:: test_module
++   :members:
++'''
++    
++    with open(os.path.join(test_dir, 'index.rst'), 'w') as f:
++        f.write(index_content)
++    
++    return test_dir
++
++def run_sphinx_build(test_dir):
++    """Run sphinx-build to generate documentation."""
++    try:
++        # Change to test directory and run sphinx-build
++        build_dir = os.path.join(test_dir, '_build')
++        result = subprocess.run([
++            'python', '-m', 'sphinx', 
++            '-b', 'html',
++            '-v',  # verbose output
++            test_dir, build_dir
++        ], capture_output=True, text=True, cwd=test_dir)
++        
++        print("Sphinx build stdout:")
++        print(result.stdout)
++        print("Sphinx build stderr:")
++        print(result.stderr)
++        print(f"Return code: {result.returncode}")
++        
++        # Check if the HTML file was created and examine its content
++        html_file = os.path.join(build_dir, 'index.html')
++        if os.path.exists(html_file):
++            with open(html_file, 'r') as f:
++                html_content = f.read()
++                print("Generated HTML content (relevant parts):")
++                
++                # Look for return-related content
++                lines = html_content.split('\n')
++                for i, line in enumerate(lines):
++                    if 'return' in line.lower() or 'rtype' in line.lower():
++                        start = max(0, i-2)
++                        end = min(len(lines), i+3)
++                        for j in range(start, end):
++                            print(f"  {j+1:3d}: {lines[j]}")
++                        print()
++                
++                # Check if return type is present
++                if "Return type" in html_content:
++                    print("✓ Return type is present in documentation")
++                else:
++                    print("✗ Return type is missing from documentation")
++        else:
++            print("HTML file was not generated")
++            
++    except Exception as e:
++        print(f"Error running sphinx-build: {e}")
++
++if __name__ == "__main__":
++    test_dir = create_test_files()
++    try:
++        run_sphinx_build(test_dir)
++    finally:
++        # Clean up
++        import shutil
++        shutil.rmtree(test_dir)
++        print(f"Cleaned up test directory: {test_dir}")
+diff --git a/test_with_annotations.py b/test_with_annotations.py
+new file mode 100644
+index 000000000..65c65a4e4
+--- /dev/null
++++ b/test_with_annotations.py
+@@ -0,0 +1,120 @@
++#!/usr/bin/env python3
++"""
++Test script with actual function annotations to see if they're detected.
++"""
++
++import tempfile
++import os
++import subprocess
++
++def create_test_files():
++    """Create test files to reproduce the issue."""
++    
++    # Create a temporary directory
++    test_dir = tempfile.mkdtemp()
++    print(f"Created test directory: {test_dir}")
++    
++    # Create a Python module with a function that has type annotations
++    module_content = '''
++def test_function(param1: str, param2: int) -> str:
++    """
++    Description.
++    
++    Parameters:
++        param1: First parameter.
++        param2: Second parameter.
++        
++    Returns:
++        The returned value.
++    """
++    return "result"
++'''
++    
++    with open(os.path.join(test_dir, 'test_module.py'), 'w') as f:
++        f.write(module_content)
++    
++    # Create conf.py with the problematic configuration
++    conf_content = '''
++extensions = ['sphinx.ext.autodoc', 'sphinx.ext.napoleon']
++
++# Autodoc settings
++autodoc_typehints = "description"
++autodoc_typehints_description_target = "documented"
++
++# Napoleon settings
++napoleon_numpy_docstring = False
++napoleon_google_docstring = True
++'''
++    
++    with open(os.path.join(test_dir, 'conf.py'), 'w') as f:
++        f.write(conf_content)
++    
++    # Create index.rst
++    index_content = '''
++Test Documentation
++=================
++
++.. automodule:: test_module
++   :members:
++'''
++    
++    with open(os.path.join(test_dir, 'index.rst'), 'w') as f:
++        f.write(index_content)
++    
++    return test_dir
++
++def run_sphinx_build(test_dir):
++    """Run sphinx-build to generate documentation."""
++    try:
++        # Change to test directory and run sphinx-build
++        build_dir = os.path.join(test_dir, '_build')
++        result = subprocess.run([
++            'python', '-m', 'sphinx', 
++            '-b', 'html',
++            '-v',  # verbose output
++            test_dir, build_dir
++        ], capture_output=True, text=True, cwd=test_dir)
++        
++        print("Sphinx build stdout:")
++        print(result.stdout)
++        print("Sphinx build stderr:")
++        print(result.stderr)
++        print(f"Return code: {result.returncode}")
++        
++        # Check if the HTML file was created and examine its content
++        html_file = os.path.join(build_dir, 'index.html')
++        if os.path.exists(html_file):
++            with open(html_file, 'r') as f:
++                html_content = f.read()
++                print("Generated HTML content (relevant parts):")
++                
++                # Look for return-related content
++                lines = html_content.split('\n')
++                for i, line in enumerate(lines):
++                    if 'return' in line.lower() or 'rtype' in line.lower():
++                        start = max(0, i-2)
++                        end = min(len(lines), i+3)
++                        for j in range(start, end):
++                            print(f"  {j+1:3d}: {lines[j]}")
++                        print()
++                
++                # Check if return type is present
++                if "Return type" in html_content:
++                    print("✓ Return type is present in documentation")
++                else:
++                    print("✗ Return type is missing from documentation")
++        else:
++            print("HTML file was not generated")
++            
++    except Exception as e:
++        print(f"Error running sphinx-build: {e}")
++
++if __name__ == "__main__":
++    test_dir = create_test_files()
++    try:
++        run_sphinx_build(test_dir)
++    finally:
++        # Clean up
++        import shutil
++        shutil.rmtree(test_dir)
++        print(f"Cleaned up test directory: {test_dir}")
+diff --git a/test_without_annotations.py b/test_without_annotations.py
+new file mode 100644
+index 000000000..e8b6deab3
+--- /dev/null
++++ b/test_without_annotations.py
+@@ -0,0 +1,120 @@
++#!/usr/bin/env python3
++"""
++Test script without explicit function annotations to see if it still works.
++"""
++
++import tempfile
++import os
++import subprocess
++
++def create_test_files():
++    """Create test files to reproduce the issue."""
++    
++    # Create a temporary directory
++    test_dir = tempfile.mkdtemp()
++    print(f"Created test directory: {test_dir}")
++    
++    # Create a Python module with a function that has NO type annotations
++    module_content = '''
++def test_function(param1, param2):
++    """
++    Description.
++    
++    Parameters:
++        param1: First parameter.
++        param2: Second parameter.
++        
++    Returns:
++        The returned value.
++    """
++    return "result"
++'''
++    
++    with open(os.path.join(test_dir, 'test_module.py'), 'w') as f:
++        f.write(module_content)
++    
++    # Create conf.py with the problematic configuration
++    conf_content = '''
++extensions = ['sphinx.ext.autodoc', 'sphinx.ext.napoleon']
++
++# Autodoc settings
++autodoc_typehints = "description"
++autodoc_typehints_description_target = "documented"
++
++# Napoleon settings
++napoleon_numpy_docstring = False
++napoleon_google_docstring = True
++'''
++    
++    with open(os.path.join(test_dir, 'conf.py'), 'w') as f:
++        f.write(conf_content)
++    
++    # Create index.rst
++    index_content = '''
++Test Documentation
++=================
++
++.. automodule:: test_module
++   :members:
++'''
++    
++    with open(os.path.join(test_dir, 'index.rst'), 'w') as f:
++        f.write(index_content)
++    
++    return test_dir
++
++def run_sphinx_build(test_dir):
++    """Run sphinx-build to generate documentation."""
++    try:
++        # Change to test directory and run sphinx-build
++        build_dir = os.path.join(test_dir, '_build')
++        result = subprocess.run([
++            'python', '-m', 'sphinx', 
++            '-b', 'html',
++            '-v',  # verbose output
++            test_dir, build_dir
++        ], capture_output=True, text=True, cwd=test_dir)
++        
++        print("Sphinx build stdout:")
++        print(result.stdout)
++        print("Sphinx build stderr:")
++        print(result.stderr)
++        print(f"Return code: {result.returncode}")
++        
++        # Check if the HTML file was created and examine its content
++        html_file = os.path.join(build_dir, 'index.html')
++        if os.path.exists(html_file):
++            with open(html_file, 'r') as f:
++                html_content = f.read()
++                print("Generated HTML content (relevant parts):")
++                
++                # Look for return-related content
++                lines = html_content.split('\n')
++                for i, line in enumerate(lines):
++                    if 'return' in line.lower() or 'rtype' in line.lower():
++                        start = max(0, i-2)
++                        end = min(len(lines), i+3)
++                        for j in range(start, end):
++                            print(f"  {j+1:3d}: {lines[j]}")
++                        print()
++                
++                # Check if return type is present
++                if "Return type" in html_content:
++                    print("✓ Return type is present in documentation")
++                else:
++                    print("✗ Return type is missing from documentation")
++        else:
++            print("HTML file was not generated")
++            
++    except Exception as e:
++        print(f"Error running sphinx-build: {e}")
++
++if __name__ == "__main__":
++    test_dir = create_test_files()
++    try:
++        run_sphinx_build(test_dir)
++    finally:
++        # Clean up
++        import shutil
++        shutil.rmtree(test_dir)
++        print(f"Cleaned up test directory: {test_dir}")
+diff --git a/tox.ini b/tox.ini
+index b6a67fd85..483f2df92 100644
+--- a/tox.ini
++++ b/tox.ini
+@@ -28,7 +28,7 @@ setenv =
+     PYTHONWARNINGS = all,ignore::ImportWarning:importlib._bootstrap_external,ignore::DeprecationWarning:site,ignore::DeprecationWarning:distutils,ignore::DeprecationWarning:pip._vendor.packaging.version
+     PYTEST_ADDOPTS = {env:PYTEST_ADDOPTS:} --color yes
+ commands=
+-    python -X dev -m pytest --durations 25 {posargs}
++    python -X dev -m pytest -rA --durations 25 {posargs}
+ 
+ [testenv:flake8]
+ basepython = python3

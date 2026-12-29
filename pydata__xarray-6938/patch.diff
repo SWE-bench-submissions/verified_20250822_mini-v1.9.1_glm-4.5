@@ -1,0 +1,195 @@
+diff --git a/final_verification_test.py b/final_verification_test.py
+new file mode 100644
+index 00000000..180d899c
+--- /dev/null
++++ b/final_verification_test.py
+@@ -0,0 +1,45 @@
++import numpy as np
++import xarray as xr
++
++def test_pr_issue_exact():
++    """Test the exact issue described in the PR"""
++    print("=== Testing Exact PR Issue ===")
++    
++    # Reproduce the exact example from the PR
++    nz = 11
++    ds = xr.Dataset(
++        data_vars={
++            "y": ("z", np.random.rand(nz)),
++            "lev": ("z", np.arange(nz) * 10),
++            # ^ We want this to be a dimension coordinate
++        },
++    )
++    
++    print(f"Original ds:\n{ds}")
++    print(f"\nds, 'lev' -> dim coord:\n{ds.swap_dims(z='lev')}")
++
++    ds2 = (
++        ds.swap_dims(z="lev")
++        .rename_dims(lev="z")
++        .reset_index("lev")
++        .reset_coords()
++    )
++    print(f"\nds2:\n{ds2}")
++    # ^ This Dataset appears same as the original
++
++    print(f"\nds2 before .swap_dims() applied - lev dims: {ds2['lev'].dims}")
++    result = ds2.swap_dims(z='lev')
++    print(f"\nds2, 'lev' -> dim coord:\n{result}")
++    # ^ Produces a Dataset with dimension coordinate 'lev'
++    print(f"\nds2 after .swap_dims() applied - lev dims: {ds2['lev'].dims}")
++    # ^ `ds2['lev']` now has dimension 'lev' although otherwise same
++    
++    # The key assertion: ds2 should NOT be modified
++    assert ds2['lev'].dims == ('z',), f"PR ISSUE: Original ds2['lev'] was modified! Expected ('z',), got {ds2['lev'].dims}"
++    assert result['lev'].dims == ('lev',), f"Result has wrong dims. Expected ('lev',), got {result['lev'].dims}"
++    
++    print("✓ PR issue is FIXED! Original object is not modified.")
++
++if __name__ == "__main__":
++    test_pr_issue_exact()
++    print("\n🎉 PR issue verification complete and successful!")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..a8386fc2
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,29 @@
++import numpy as np
++import xarray as xr
++
++nz = 11
++ds = xr.Dataset(
++    data_vars={
++        "y": ("z", np.random.rand(nz)),
++        "lev": ("z", np.arange(nz) * 10),
++        # ^ We want this to be a dimension coordinate
++    },
++)
++print(f"ds\n{ds}")
++print(f"\nds, 'lev' -> dim coord\n{ds.swap_dims(z='lev')}")
++
++ds2 = (
++    ds.swap_dims(z="lev")
++    .rename_dims(lev="z")
++    .reset_index("lev")
++    .reset_coords()
++)
++print(f"\nds2\n{ds2}")
++# ^ This Dataset appears same as the original
++
++print(f"\nds2 before .swap_dims() applied - lev dims: {ds2['lev'].dims}")
++result = ds2.swap_dims(z='lev')
++print(f"\nds2, 'lev' -> dim coord\n{result}")
++# ^ Produces a Dataset with dimension coordinate 'lev'
++print(f"\nds2 after .swap_dims() applied - lev dims: {ds2['lev'].dims}")
++# ^ `ds2['lev']` now has dimension 'lev' although otherwise same
+diff --git a/test_fix_comprehensive.py b/test_fix_comprehensive.py
+new file mode 100644
+index 00000000..51c5391b
+--- /dev/null
++++ b/test_fix_comprehensive.py
+@@ -0,0 +1,88 @@
++import numpy as np
++import xarray as xr
++
++def test_original_issue():
++    """Test the original issue from the PR description"""
++    print("=== Testing Original Issue ===")
++    nz = 11
++    ds = xr.Dataset(
++        data_vars={
++            "y": ("z", np.random.rand(nz)),
++            "lev": ("z", np.arange(nz) * 10),
++        },
++    )
++    
++    ds2 = (
++        ds.swap_dims(z="lev")
++        .rename_dims(lev="z")
++        .reset_index("lev")
++        .reset_coords()
++    )
++    
++    print(f"ds2 before swap_dims - lev dims: {ds2['lev'].dims}")
++    result = ds2.swap_dims(z='lev')
++    print(f"ds2 after swap_dims - lev dims: {ds2['lev'].dims}")
++    
++    # Check that original is not modified
++    assert ds2['lev'].dims == ('z',), f"Expected ('z',), got {ds2['lev'].dims}"
++    # Check that result has correct dims
++    assert result['lev'].dims == ('lev',), f"Expected ('lev',), got {result['lev'].dims}"
++    print("✓ Original issue fixed!")
++
++def test_normal_swap_dims():
++    """Test that normal swap_dims functionality still works"""
++    print("\n=== Testing Normal swap_dims Functionality ===")
++    ds = xr.Dataset(
++        data_vars={
++            "temp": ("x", np.random.rand(5)),
++            "pressure": ("x", np.arange(5)),
++        },
++        coords={"x": np.arange(5)}
++    )
++    
++    print(f"Original ds - pressure dims: {ds['pressure'].dims}")
++    result = ds.swap_dims(x='pressure')
++    print(f"Result - pressure dims: {result['pressure'].dims}")
++    print(f"Original ds after swap - pressure dims: {ds['pressure'].dims}")
++    
++    # Check that original is not modified
++    assert ds['pressure'].dims == ('x',), f"Expected ('x',), got {ds['pressure'].dims}"
++    # Check that result has correct dims
++    assert result['pressure'].dims == ('pressure',), f"Expected ('pressure',), got {result['pressure'].dims}"
++    print("✓ Normal swap_dims functionality preserved!")
++
++def test_multiple_swaps():
++    """Test multiple swap_dims calls"""
++    print("\n=== Testing Multiple swap_dims Calls ===")
++    ds = xr.Dataset(
++        data_vars={
++            "temp": ("x", np.random.rand(5)),
++            "pressure": ("x", np.arange(5)),
++            "height": ("x", np.arange(5) * 100),
++        },
++        coords={"x": np.arange(5)}
++    )
++    
++    # First swap
++    result1 = ds.swap_dims(x='pressure')
++    print(f"After first swap - original pressure dims: {ds['pressure'].dims}")
++    print(f"After first swap - result1 pressure dims: {result1['pressure'].dims}")
++    
++    # Second swap on result
++    result2 = result1.swap_dims(pressure='height')
++    print(f"After second swap - result1 pressure dims: {result1['pressure'].dims}")
++    print(f"After second swap - result2 pressure dims: {result2['pressure'].dims}")
++    print(f"After second swap - result2 height dims: {result2['height'].dims}")
++    
++    # Check all are correct
++    assert ds['pressure'].dims == ('x',), f"Expected ('x',), got {ds['pressure'].dims}"
++    assert result1['pressure'].dims == ('pressure',), f"Expected ('pressure',), got {result1['pressure'].dims}"
++    assert result2['pressure'].dims == ('height',), f"Expected ('height',), got {result2['pressure'].dims}"
++    assert result2['height'].dims == ('height',), f"Expected ('height',), got {result2['height'].dims}"
++    print("✓ Multiple swap_dims calls work correctly!")
++
++if __name__ == "__main__":
++    test_original_issue()
++    test_normal_swap_dims()
++    test_multiple_swaps()
++    print("\n🎉 All tests passed! Fix is working correctly.")
+diff --git a/xarray/core/variable.py b/xarray/core/variable.py
+index 5827b90a..1941e1b8 100644
+--- a/xarray/core/variable.py
++++ b/xarray/core/variable.py
+@@ -2881,7 +2881,9 @@ class IndexVariable(Variable):
+ 
+     def to_index_variable(self):
+         """Return this variable as an xarray.IndexVariable"""
+-        return self
++        return IndexVariable(
++            self.dims, self._data, self._attrs, encoding=self._encoding, fastpath=True
++        )
+ 
+     to_coord = utils.alias(to_index_variable, "to_coord")
+ 

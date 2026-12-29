@@ -1,0 +1,137 @@
+diff --git a/check_difference.py b/check_difference.py
+new file mode 100644
+index 0000000000..0c3852ff99
+--- /dev/null
++++ b/check_difference.py
+@@ -0,0 +1,26 @@
++from sympy.solvers.diophantine import diophantine
++from sympy.abc import x, y
++
++eq = x**2 - y**2 - 3**2 + 2**2  # x^2 - y^2 = 5
++
++result_xy = diophantine(eq, syms=(x,y), permute=True)
++result_yx = diophantine(eq, syms=(y,x), permute=True)
++
++print("With syms=(x,y):")
++for sol in sorted(result_xy):
++    print(f"  x={sol[0]}, y={sol[1]}")
++
++print("\nWith syms=(y,x):")
++for sol in sorted(result_yx):
++    print(f"  y={sol[0]}, x={sol[1]}")
++
++print("\nChecking if solutions are equivalent when swapped:")
++equivalent = True
++for sol_xy in result_xy:
++    # For (x,y) solution, check if (y,x) exists in the other set
++    swapped = (sol_xy[1], sol_xy[0])
++    if swapped not in result_yx:
++        print(f"  {sol_xy} -> swapped {swapped} not found in result_yx")
++        equivalent = False
++
++print(f"All solutions are equivalent when swapped: {equivalent}")
+diff --git a/check_no_permute.py b/check_no_permute.py
+new file mode 100644
+index 0000000000..696e62fc37
+--- /dev/null
++++ b/check_no_permute.py
+@@ -0,0 +1,19 @@
++from sympy.solvers.diophantine import diophantine
++from sympy.abc import m, n
++
++eq = n**4 + m**4 - 2**4 - 3**4
++
++result_mn = diophantine(eq, syms=(m,n), permute=False)
++result_nm = diophantine(eq, syms=(n,m), permute=False)
++
++print("Without permute:")
++print(f"syms=(m,n): {result_mn}")
++print(f"syms=(n,m): {result_nm}")
++
++print("\nChecking if these are just the base solution in different orders:")
++# The base solution should be (2, 3) or (3, 2) depending on symbol order
++expected_mn = {(2, 3)}  # m first, n second
++expected_nm = {(3, 2)}  # n first, m second
++
++print(f"Expected for (m,n): {expected_mn}, got: {result_mn}, match: {result_mn == expected_mn}")
++print(f"Expected for (n,m): {expected_nm}, got: {result_nm}, match: {result_nm == expected_nm}")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..43ccd8d088
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,16 @@
++from sympy.solvers.diophantine import diophantine
++from sympy.abc import m, n
++
++# Test case from PR description
++eq = n**4 + m**4 - 2**4 - 3**4
++
++print("With syms=(m,n):")
++result1 = diophantine(eq, syms=(m,n), permute=True)
++print(result1)
++
++print("\nWith syms=(n,m):")
++result2 = diophantine(eq, syms=(n,m), permute=True)
++print(result2)
++
++print(f"\nResults are equal: {result1 == result2}")
++print(f"Length difference: {len(result1) - len(result2)}")
+diff --git a/sympy/solvers/diophantine.py b/sympy/solvers/diophantine.py
+index 6092e35dab..24dbdeeec9 100644
+--- a/sympy/solvers/diophantine.py
++++ b/sympy/solvers/diophantine.py
+@@ -182,7 +182,7 @@ def diophantine(eq, param=symbols("t", integer=True), syms=None,
+             if syms != var:
+                 dict_sym_index = dict(zip(syms, range(len(syms))))
+                 return {tuple([t[dict_sym_index[i]] for i in var])
+-                            for t in diophantine(eq, param)}
++                            for t in diophantine(eq, param, syms=None, permute=permute)}
+         n, d = eq.as_numer_denom()
+         if n.is_number:
+             return set()
+diff --git a/test_fix_comprehensive.py b/test_fix_comprehensive.py
+new file mode 100644
+index 0000000000..ff741754fc
+--- /dev/null
++++ b/test_fix_comprehensive.py
+@@ -0,0 +1,39 @@
++from sympy.solvers.diophantine import diophantine
++from sympy.abc import m, n, x, y
++
++def test_case(eq, syms1, syms2, description):
++    print(f"\n=== {description} ===")
++    print(f"Equation: {eq}")
++    
++    print(f"\nWith syms={syms1}:")
++    result1 = diophantine(eq, syms=syms1, permute=True)
++    print(result1)
++    
++    print(f"\nWith syms={syms2}:")
++    result2 = diophantine(eq, syms=syms2, permute=True)
++    print(result2)
++    
++    print(f"\nResults are equal: {result1 == result2}")
++    print(f"Both have {len(result1)} solutions")
++    
++    return result1 == result2
++
++# Test case 1: Original issue
++eq1 = n**4 + m**4 - 2**4 - 3**4
++test_case(eq1, (m,n), (n,m), "Original issue: sum of fourth powers")
++
++# Test case 2: Sum of squares
++eq2 = x**2 + y**2 - 5**2 - 12**2  # 5-12-13 Pythagorean triple
++test_case(eq2, (x,y), (y,x), "Sum of squares (Pythagorean)")
++
++# Test case 3: Simple quadratic
++eq3 = x**2 - y**2 - 3**2 + 2**2  # Difference of squares
++test_case(eq3, (x,y), (y,x), "Difference of squares")
++
++# Test case 4: Without permute (should work the same)
++print(f"\n=== Testing without permute ===")
++result_no_permute1 = diophantine(eq1, syms=(m,n), permute=False)
++result_no_permute2 = diophantine(eq1, syms=(n,m), permute=False)
++print(f"Without permute - results equal: {result_no_permute1 == result_no_permute2}")
++print(f"Without permute - syms=(m,n): {result_no_permute1}")
++print(f"Without permute - syms=(n,m): {result_no_permute2}")

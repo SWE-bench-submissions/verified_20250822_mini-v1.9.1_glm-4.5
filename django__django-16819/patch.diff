@@ -1,0 +1,375 @@
+diff --git a/debug_optimization.py b/debug_optimization.py
+new file mode 100644
+index 0000000000..188d4b2953
+--- /dev/null
++++ b/debug_optimization.py
+@@ -0,0 +1,59 @@
++#!/usr/bin/env python
++"""
++Debug script to understand the optimization behavior.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.db.migrations.operations.models import AddIndex, RemoveIndex
++from django.db.migrations.optimizer import MigrationOptimizer
++from django.db.models import Index
++
++def debug_mixed_operations():
++    """Debug the mixed operations case."""
++    print("Debug: Mixed operations with partial optimization")
++    index = Index(fields=['name'], name='test_idx')
++    operations = [
++        AddIndex('testmodel', index),      # 1
++        RemoveIndex('testmodel', 'test_idx'),  # 2 - should cancel with 1
++        AddIndex('testmodel', index),      # 3
++        RemoveIndex('testmodel', 'other_idx')  # 4 - should remain
++    ]
++    
++    print("Original operations:")
++    for i, op in enumerate(operations):
++        if isinstance(op, AddIndex):
++            print(f"  {i+1}. {type(op).__name__} on {op.model_name_lower}, index: {op.index.name}")
++        else:  # RemoveIndex
++            print(f"  {i+1}. {type(op).__name__} on {op.model_name_lower}, index: {op.name}")
++    
++    optimizer = MigrationOptimizer()
++    optimized = optimizer.optimize(operations, 'testapp')
++    
++    print(f"\nOptimized operations ({len(optimized)}):")
++    for i, op in enumerate(optimized):
++        if isinstance(op, AddIndex):
++            print(f"  {i+1}. {type(op).__name__} on {op.model_name_lower}, index: {op.index.name}")
++        else:  # RemoveIndex
++            print(f"  {i+1}. {type(op).__name__} on {op.model_name_lower}, index: {op.name}")
++
++if __name__ == '__main__':
++    debug_mixed_operations()
+diff --git a/django/db/migrations/operations/models.py b/django/db/migrations/operations/models.py
+index 967a91fdc8..de90f8e2a0 100644
+--- a/django/db/migrations/operations/models.py
++++ b/django/db/migrations/operations/models.py
+@@ -844,6 +844,21 @@ class AddIndex(IndexOperation):
+             kwargs,
+         )
+ 
++    def reduce(self, operation, app_label):
++        if (
++            isinstance(operation, RemoveIndex) and
++            self.model_name_lower == operation.model_name_lower and
++            self.index.name == operation.name
++        ):
++            return []
++        elif (
++            isinstance(operation, AddIndex) and
++            self.model_name_lower == operation.model_name_lower and
++            self.index.name == operation.index.name
++        ):
++            return [operation]
++        return super().reduce(operation, app_label)
++
+     def describe(self):
+         if self.index.expressions:
+             return "Create index %s on %s on model %s" % (
+@@ -897,6 +912,21 @@ class RemoveIndex(IndexOperation):
+             kwargs,
+         )
+ 
++    def reduce(self, operation, app_label):
++        if (
++            isinstance(operation, AddIndex) and
++            self.model_name_lower == operation.model_name_lower and
++            self.name == operation.index.name
++        ):
++            return []
++        elif (
++            isinstance(operation, RemoveIndex) and
++            self.model_name_lower == operation.model_name_lower and
++            self.name == operation.name
++        ):
++            return [operation]
++        return super().reduce(operation, app_label)
++
+     def describe(self):
+         return "Remove index %s from %s" % (self.name, self.model_name)
+ 
+diff --git a/test_index_optimization.py b/test_index_optimization.py
+new file mode 100644
+index 0000000000..547eb47008
+--- /dev/null
++++ b/test_index_optimization.py
+@@ -0,0 +1,92 @@
++#!/usr/bin/env python
++"""
++Test script to reproduce the issue with AddIndex/RemoveIndex operations not being optimized.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.db.migrations.operations.models import AddIndex, RemoveIndex
++from django.db.migrations.optimizer import MigrationOptimizer
++from django.db.models import Index
++
++def test_index_optimization():
++    """Test that AddIndex/RemoveIndex operations are optimized."""
++    
++    # Test case 1: AddIndex followed by RemoveIndex on same index should be eliminated
++    print("Test 1: AddIndex followed by RemoveIndex")
++    index = Index(fields=['name'], name='test_idx')
++    operations = [
++        AddIndex('testmodel', index),
++        RemoveIndex('testmodel', 'test_idx')
++    ]
++    
++    optimizer = MigrationOptimizer()
++    optimized = optimizer.optimize(operations, 'testapp')
++    
++    print(f"Original operations: {len(operations)}")
++    print(f"Optimized operations: {len(optimized)}")
++    print(f"Expected: 0, Got: {len(optimized)}")
++    print()
++    
++    # Test case 2: RemoveIndex followed by AddIndex on same index should be eliminated
++    print("Test 2: RemoveIndex followed by AddIndex")
++    operations = [
++        RemoveIndex('testmodel', 'test_idx'),
++        AddIndex('testmodel', index)
++    ]
++    
++    optimized = optimizer.optimize(operations, 'testapp')
++    
++    print(f"Original operations: {len(operations)}")
++    print(f"Optimized operations: {len(optimized)}")
++    print(f"Expected: 0, Got: {len(optimized)}")
++    print()
++    
++    # Test case 3: Multiple AddIndex operations on same index should be reduced to one
++    print("Test 3: Multiple AddIndex operations")
++    operations = [
++        AddIndex('testmodel', index),
++        AddIndex('testmodel', index)
++    ]
++    
++    optimized = optimizer.optimize(operations, 'testapp')
++    
++    print(f"Original operations: {len(operations)}")
++    print(f"Optimized operations: {len(optimized)}")
++    print(f"Expected: 1, Got: {len(optimized)}")
++    print()
++    
++    # Test case 4: Multiple RemoveIndex operations on same index should be reduced to one
++    print("Test 4: Multiple RemoveIndex operations")
++    operations = [
++        RemoveIndex('testmodel', 'test_idx'),
++        RemoveIndex('testmodel', 'test_idx')
++    ]
++    
++    optimized = optimizer.optimize(operations, 'testapp')
++    
++    print(f"Original operations: {len(operations)}")
++    print(f"Optimized operations: {len(optimized)}")
++    print(f"Expected: 1, Got: {len(optimized)}")
++    print()
++
++if __name__ == '__main__':
++    test_index_optimization()
+diff --git a/test_index_optimization_edge_cases.py b/test_index_optimization_edge_cases.py
+new file mode 100644
+index 0000000000..f9e1cd40c4
+--- /dev/null
++++ b/test_index_optimization_edge_cases.py
+@@ -0,0 +1,85 @@
++#!/usr/bin/env python
++"""
++Test script for edge cases in AddIndex/RemoveIndex operations optimization.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.db.migrations.operations.models import AddIndex, RemoveIndex
++from django.db.migrations.optimizer import MigrationOptimizer
++from django.db.models import Index
++
++def test_edge_cases():
++    """Test edge cases for index optimization."""
++    
++    # Test case 1: Operations on different models should not be optimized
++    print("Test 1: Operations on different models")
++    index1 = Index(fields=['name'], name='test_idx')
++    index2 = Index(fields=['name'], name='test_idx')
++    operations = [
++        AddIndex('model1', index1),
++        RemoveIndex('model2', 'test_idx')
++    ]
++    
++    optimizer = MigrationOptimizer()
++    optimized = optimizer.optimize(operations, 'testapp')
++    
++    print(f"Original operations: {len(operations)}")
++    print(f"Optimized operations: {len(optimized)}")
++    print(f"Expected: 2 (no optimization), Got: {len(optimized)}")
++    print()
++    
++    # Test case 2: Operations on different indexes should not be optimized
++    print("Test 2: Operations on different indexes")
++    index1 = Index(fields=['name'], name='test_idx1')
++    index2 = Index(fields=['name'], name='test_idx2')
++    operations = [
++        AddIndex('testmodel', index1),
++        RemoveIndex('testmodel', 'test_idx2')
++    ]
++    
++    optimized = optimizer.optimize(operations, 'testapp')
++    
++    print(f"Original operations: {len(operations)}")
++    print(f"Optimized operations: {len(optimized)}")
++    print(f"Expected: 2 (no optimization), Got: {len(optimized)}")
++    print()
++    
++    # Test case 3: Mixed operations that can be partially optimized
++    print("Test 3: Mixed operations with partial optimization")
++    index = Index(fields=['name'], name='test_idx')
++    operations = [
++        AddIndex('testmodel', index),
++        RemoveIndex('testmodel', 'test_idx'),
++        AddIndex('testmodel', index),
++        RemoveIndex('testmodel', 'other_idx')
++    ]
++    
++    optimized = optimizer.optimize(operations, 'testapp')
++    
++    print(f"Original operations: {len(operations)}")
++    print(f"Optimized operations: {len(optimized)}")
++    print(f"Expected: 1 (RemoveIndex for other_idx), Got: {len(optimized)}")
++    print(f"Final operation type: {type(optimized[0]).__name__ if optimized else 'None'}")
++    print()
++
++if __name__ == '__main__':
++    test_edge_cases()
+diff --git a/test_sequential_optimization.py b/test_sequential_optimization.py
+new file mode 100644
+index 0000000000..651818258d
+--- /dev/null
++++ b/test_sequential_optimization.py
+@@ -0,0 +1,67 @@
++#!/usr/bin/env python
++"""
++Test sequential optimization behavior.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.db.migrations.operations.models import AddIndex, RemoveIndex
++from django.db.migrations.optimizer import MigrationOptimizer
++from django.db.models import Index
++
++def test_sequential():
++    """Test sequential optimization."""
++    print("Test: Sequential same operations")
++    index = Index(fields=['name'], name='test_idx')
++    
++    # Test: AddIndex + AddIndex + RemoveIndex on same index
++    print("Case 1: AddIndex + AddIndex + RemoveIndex")
++    operations = [
++        AddIndex('testmodel', index),
++        AddIndex('testmodel', index),
++        RemoveIndex('testmodel', 'test_idx')
++    ]
++    
++    optimizer = MigrationOptimizer()
++    optimized = optimizer.optimize(operations, 'testapp')
++    
++    print(f"Original operations: {len(operations)}")
++    print(f"Optimized operations: {len(optimized)}")
++    print(f"Expected: 0, Got: {len(optimized)}")
++    print()
++    
++    # Test: RemoveIndex + RemoveIndex + AddIndex on same index
++    print("Case 2: RemoveIndex + RemoveIndex + AddIndex")
++    operations = [
++        RemoveIndex('testmodel', 'test_idx'),
++        RemoveIndex('testmodel', 'test_idx'),
++        AddIndex('testmodel', index)
++    ]
++    
++    optimized = optimizer.optimize(operations, 'testapp')
++    
++    print(f"Original operations: {len(operations)}")
++    print(f"Optimized operations: {len(optimized)}")
++    print(f"Expected: 0, Got: {len(optimized)}")
++    print()
++
++if __name__ == '__main__':
++    test_sequential()

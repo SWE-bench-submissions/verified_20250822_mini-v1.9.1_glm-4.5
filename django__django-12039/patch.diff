@@ -1,0 +1,287 @@
+diff --git a/django/db/backends/ddl_references.py b/django/db/backends/ddl_references.py
+index 44e49806f8..a9a5b96c06 100644
+--- a/django/db/backends/ddl_references.py
++++ b/django/db/backends/ddl_references.py
+@@ -84,7 +84,7 @@ class Columns(TableColumns):
+     def __str__(self):
+         def col_str(column, idx):
+             try:
+-                return self.quote_name(column) + self.col_suffixes[idx]
++                return self.quote_name(column) + (" " + self.col_suffixes[idx] if self.col_suffixes[idx] else "")
+             except IndexError:
+                 return self.quote_name(column)
+ 
+@@ -114,7 +114,8 @@ class IndexColumns(Columns):
+             # length as self.columns.
+             col = '{} {}'.format(self.quote_name(column), self.opclasses[idx])
+             try:
+-                col = '{} {}'.format(col, self.col_suffixes[idx])
++                if self.col_suffixes[idx]:
++                    col = "{} {}".format(col, self.col_suffixes[idx])
+             except IndexError:
+                 pass
+             return col
+diff --git a/test_comprehensive_whitespace.py b/test_comprehensive_whitespace.py
+new file mode 100644
+index 0000000000..a4816c42dc
+--- /dev/null
++++ b/test_comprehensive_whitespace.py
+@@ -0,0 +1,83 @@
++#!/usr/bin/env python3
++"""
++Comprehensive test script to verify all edge cases for index whitespace fixes.
++"""
++
++import sys
++import os
++
++# Add the current directory to Python path so we can import django modules
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++
++from django.db.backends.ddl_references import Columns, IndexColumns
++
++def quote_name(name):
++    return f'"{name}"'
++
++def test_base_columns_comprehensive():
++    """Test comprehensive cases for base Columns class"""
++    print("=== Comprehensive base Columns class tests ===")
++    
++    test_cases = [
++        # (columns, col_suffixes, expected_result, description)
++        (["name"], ["DESC"], '"name" DESC', "Single column with DESC"),
++        (["name"], [""], '"name"', "Single column with empty suffix"),
++        (["name"], ["ASC"], '"name" ASC', "Single column with ASC"),
++        (["first_name", "last_name"], ["DESC", ""], '"first_name" DESC, "last_name"', "Multiple columns with mixed suffixes"),
++        (["first_name", "last_name"], ["", "ASC"], '"first_name", "last_name" ASC', "Multiple columns with mixed suffixes 2"),
++        (["name"], [], '"name"', "No suffixes provided (IndexError case)"),
++        (["first_name", "last_name"], ["DESC", "ASC"], '"first_name" DESC, "last_name" ASC', "Multiple columns all with suffixes"),
++    ]
++    
++    all_passed = True
++    for columns, col_suffixes, expected, description in test_cases:
++        cols = Columns("test_table", columns, quote_name, col_suffixes=col_suffixes)
++        result = str(cols)
++        passed = result == expected
++        all_passed = all_passed and passed
++        print(f"{description}: {'PASS' if passed else 'FAIL'}")
++        if not passed:
++            print(f"  Result: {result}")
++            print(f"  Expected: {expected}")
++    
++    print(f"All base Columns tests passed: {all_passed}\n")
++    return all_passed
++
++def test_index_columns_comprehensive():
++    """Test comprehensive cases for IndexColumns class"""
++    print("=== Comprehensive IndexColumns class tests ===")
++    
++    test_cases = [
++        # (columns, col_suffixes, opclasses, expected_result, description)
++        (["name"], [""], ["text_pattern_ops"], '"name" text_pattern_ops', "Opclass with empty suffix"),
++        (["name"], ["DESC"], ["text_pattern_ops"], '"name" text_pattern_ops DESC', "Opclass with DESC suffix"),
++        (["name"], ["ASC"], ["text_pattern_ops"], '"name" text_pattern_ops ASC', "Opclass with ASC suffix"),
++        (["first_name", "last_name"], ["", "DESC"], ["text_pattern_ops", "varchar_pattern_ops"], 
++         '"first_name" text_pattern_ops, "last_name" varchar_pattern_ops DESC', "Multiple columns with mixed suffixes"),
++        (["first_name", "last_name"], ["ASC", ""], ["text_pattern_ops", "varchar_pattern_ops"], 
++         '"first_name" text_pattern_ops ASC, "last_name" varchar_pattern_ops', "Multiple columns with mixed suffixes 2"),
++        (["name"], [], ["text_pattern_ops"], '"name" text_pattern_ops', "No col_suffixes provided (IndexError case)"),
++    ]
++    
++    all_passed = True
++    for columns, col_suffixes, opclasses, expected, description in test_cases:
++        cols = IndexColumns("test_table", columns, quote_name, col_suffixes=col_suffixes, opclasses=opclasses)
++        result = str(cols)
++        passed = result == expected
++        all_passed = all_passed and passed
++        print(f"{description}: {'PASS' if passed else 'FAIL'}")
++        if not passed:
++            print(f"  Result: {result}")
++            print(f"  Expected: {expected}")
++    
++    print(f"All IndexColumns tests passed: {all_passed}\n")
++    return all_passed
++
++if __name__ == "__main__":
++    base_passed = test_base_columns_comprehensive()
++    index_passed = test_index_columns_comprehensive()
++    
++    if base_passed and index_passed:
++        print("SUCCESS: All tests passed! The whitespace issues have been fixed.")
++    else:
++        print("ERROR: Some tests failed. The fixes need more work.")
+diff --git a/test_index_whitespace.py b/test_index_whitespace.py
+new file mode 100644
+index 0000000000..8752342779
+--- /dev/null
++++ b/test_index_whitespace.py
+@@ -0,0 +1,91 @@
++#!/usr/bin/env python3
++"""
++Test script to reproduce the index whitespace issues described in the PR.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.postgresql',
++                'NAME': 'test_db',
++                'USER': 'test_user',
++                'PASSWORD': 'test_password',
++                'HOST': 'localhost',
++                'PORT': '5432',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.db.backends.ddl_references import Columns, IndexColumns
++from django.db.backends.postgresql.schema import DatabaseSchemaEditor
++
++def test_base_columns_whitespace_issue():
++    """Test the base Columns class whitespace issue with DESC"""
++    print("=== Testing base Columns class ===")
++    
++    # Mock quote_name function
++    def quote_name(name):
++        return f'"{name}"'
++    
++    # Test case 1: Column with DESC suffix (should have space)
++    columns = Columns("schema_author", ["name"], quote_name, col_suffixes=["DESC"])
++    result = str(columns)
++    print(f"Result: {result}")
++    expected = '"name" DESC'
++    print(f"Expected: {expected}")
++    print(f"Issue fixed: {result == expected}")
++    print()
++    
++    # Test case 2: Column with empty suffix (should not have trailing space)
++    columns = Columns("schema_author", ["name"], quote_name, col_suffixes=[""])
++    result = str(columns)
++    print(f"Result: {result}")
++    expected = '"name"'
++    print(f"Expected: {expected}")
++    print(f"Issue fixed: {result == expected}")
++    print()
++
++def test_index_columns_whitespace_issue():
++    """Test the IndexColumns class whitespace issue with opclasses"""
++    print("=== Testing IndexColumns class ===")
++    
++    # Mock quote_name function
++    def quote_name(name):
++        return f'"{name}"'
++    
++    # Test case 1: Column with opclass and empty suffix (should not have trailing space)
++    columns = IndexColumns("schema_author", ["name"], quote_name, col_suffixes=[""], opclasses=["text_pattern_ops"])
++    result = str(columns)
++    print(f"Result: {result}")
++    expected = '"name" text_pattern_ops'
++    print(f"Expected: {expected}")
++    print(f"Issue fixed: {result == expected}")
++    print()
++    
++    # Test case 2: Column with opclass and DESC suffix (should have proper spaces)
++    columns = IndexColumns("schema_author", ["name"], quote_name, col_suffixes=["DESC"], opclasses=["text_pattern_ops"])
++    result = str(columns)
++    print(f"Result: {result}")
++    expected = '"name" text_pattern_ops DESC'
++    print(f"Expected: {expected}")
++    print(f"Issue fixed: {result == expected}")
++    print()
++
++if __name__ == "__main__":
++    test_base_columns_whitespace_issue()
++    test_index_columns_whitespace_issue()
+diff --git a/test_index_whitespace_simple.py b/test_index_whitespace_simple.py
+new file mode 100644
+index 0000000000..5d54292fbf
+--- /dev/null
++++ b/test_index_whitespace_simple.py
+@@ -0,0 +1,72 @@
++#!/usr/bin/env python3
++"""
++Simple test script to reproduce the index whitespace issues without Django setup.
++"""
++
++import sys
++import os
++
++# Add the current directory to Python path so we can import django modules
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++
++from django.db.backends.ddl_references import Columns, IndexColumns
++
++def test_base_columns_whitespace_issue():
++    """Test the base Columns class whitespace issue with DESC"""
++    print("=== Testing base Columns class ===")
++    
++    # Mock quote_name function
++    def quote_name(name):
++        return f'"{name}"'
++    
++    # Test case 1: Column with DESC suffix (should have space)
++    print("Test 1: Column with DESC suffix")
++    columns = Columns("schema_author", ["name"], quote_name, col_suffixes=["DESC"])
++    result = str(columns)
++    print(f"Result: {result}")
++    expected = '"name" DESC'
++    print(f"Expected: {expected}")
++    print(f"Issue exists: {result != expected}")
++    print()
++    
++    # Test case 2: Column with empty suffix (should not have trailing space)
++    print("Test 2: Column with empty suffix")
++    columns = Columns("schema_author", ["name"], quote_name, col_suffixes=[""])
++    result = str(columns)
++    print(f"Result: {result}")
++    expected = '"name"'
++    print(f"Expected: {expected}")
++    print(f"Issue exists: {result != expected}")
++    print()
++
++def test_index_columns_whitespace_issue():
++    """Test the IndexColumns class whitespace issue with opclasses"""
++    print("=== Testing IndexColumns class ===")
++    
++    # Mock quote_name function
++    def quote_name(name):
++        return f'"{name}"'
++    
++    # Test case 1: Column with opclass and empty suffix (should not have trailing space)
++    print("Test 1: Column with opclass and empty suffix")
++    columns = IndexColumns("schema_author", ["name"], quote_name, col_suffixes=[""], opclasses=["text_pattern_ops"])
++    result = str(columns)
++    print(f"Result: {result}")
++    expected = '"name" text_pattern_ops'
++    print(f"Expected: {expected}")
++    print(f"Issue exists: {result != expected}")
++    print()
++    
++    # Test case 2: Column with opclass and DESC suffix (should have proper spaces)
++    print("Test 2: Column with opclass and DESC suffix")
++    columns = IndexColumns("schema_author", ["name"], quote_name, col_suffixes=["DESC"], opclasses=["text_pattern_ops"])
++    result = str(columns)
++    print(f"Result: {result}")
++    expected = '"name" text_pattern_ops DESC'
++    print(f"Expected: {expected}")
++    print(f"Issue exists: {result != expected}")
++    print()
++
++if __name__ == "__main__":
++    test_base_columns_whitespace_issue()
++    test_index_columns_whitespace_issue()

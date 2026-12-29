@@ -1,0 +1,294 @@
+diff --git a/final_test.py b/final_test.py
+new file mode 100644
+index 00000000..0b995c0c
+--- /dev/null
++++ b/final_test.py
+@@ -0,0 +1,53 @@
++import xarray as xr
++import numpy as np
++
++print("=== FINAL COMPREHENSIVE TEST ===")
++
++print("\n1. Original issue: Non-monotonic identical coordinates (should work)")
++yCoord = ['a', 'c', 'b']
++ds1 = xr.Dataset(data_vars=dict(data=(['x', 'y'], np.random.rand(3, 3))), coords=dict(x=[1, 2, 3], y=yCoord))
++ds2 = xr.Dataset(data_vars=dict(data=(['x', 'y'], np.random.rand(4, 3))), coords=dict(x=[4, 5, 6, 7], y=yCoord))
++try:
++    result = xr.combine_by_coords((ds1, ds2))
++    print("✓ PASS: Non-monotonic identical coordinates work")
++except Exception as e:
++    print("✗ FAIL:", e)
++
++print("\n2. Monotonic identical coordinates (should work)")
++yCoord = ['a', 'b', 'c']
++ds3 = xr.Dataset(data_vars=dict(data=(['x', 'y'], np.random.rand(3, 3))), coords=dict(x=[1, 2, 3], y=yCoord))
++ds4 = xr.Dataset(data_vars=dict(data=(['x', 'y'], np.random.rand(4, 3))), coords=dict(x=[4, 5, 6, 7], y=yCoord))
++try:
++    result = xr.combine_by_coords((ds3, ds4))
++    print("✓ PASS: Monotonic identical coordinates work")
++except Exception as e:
++    print("✗ FAIL:", e)
++
++print("\n3. Varying monotonic coordinates (should work)")
++ds5 = xr.Dataset(data_vars=dict(data=(['x'], [1.0])), coords=dict(x=['a']))
++ds6 = xr.Dataset(data_vars=dict(data=(['x'], [2.0])), coords=dict(x=['b']))
++try:
++    result = xr.combine_by_coords((ds5, ds6))
++    print("✓ PASS: Varying monotonic coordinates work")
++except Exception as e:
++    print("✗ FAIL:", e)
++
++print("\n4. Individual non-monotonic coordinates (should fail)")
++ds7 = xr.Dataset(data_vars=dict(data=(['x'], [1.0, 2.0])), coords=dict(x=['b', 'a']))
++ds8 = xr.Dataset(data_vars=dict(data=(['x'], [3.0, 4.0])), coords=dict(x=['c', 'd']))
++try:
++    result = xr.combine_by_coords((ds7, ds8))
++    print("✗ FAIL: Should have failed with individual non-monotonic coordinates")
++except ValueError as e:
++    if "monotonically increasing nor monotonically decreasing" in str(e):
++        print("✓ PASS: Correctly failed with individual non-monotonic coordinates")
++    else:
++        print("✗ FAIL: Wrong error:", e)
++except Exception as e:
++    print("✗ FAIL: Unexpected error:", e)
++
++print("\n=== TEST SUMMARY ===")
++print("All tests completed. The fix should:")
++print("- Allow non-monotonic coordinates that are identical across datasets")
++print("- Still check monotonicity for coordinates that vary between datasets")
++print("- Maintain all existing functionality for valid cases")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..94cac7f3
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,33 @@
++import xarray as xr
++import numpy as np
++
++#yCoord = ['a', 'b', 'c']  # works without error
++yCoord = ['a', 'c', 'b']  # raises ValueError on combine
++
++ds1 = xr.Dataset(
++    data_vars=dict(
++        data=(['x', 'y'], np.random.rand(3, 3))
++    ),
++    coords=dict(
++        x=[1, 2, 3],
++        y=yCoord
++    )
++)
++
++ds2 = xr.Dataset(
++    data_vars=dict(
++        data=(['x', 'y'], np.random.rand(4, 3))
++    ),
++    coords = dict(
++        x=[4, 5, 6, 7],
++        y=yCoord
++    )
++)
++
++print("Attempting to combine datasets...")
++try:
++    ds3 = xr.combine_by_coords((ds1, ds2))
++    print("Success! Combined dataset created.")
++    print("Resulting y coordinate:", ds3.y.values)
++except ValueError as e:
++    print("Error:", e)
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 00000000..11dd7797
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,85 @@
++import xarray as xr
++import numpy as np
++
++print("=== Test 1: Non-monotonic identical coordinates (original issue) ===")
++yCoord = ['a', 'c', 'b']  # non-monotonic but identical across datasets
++
++ds1 = xr.Dataset(
++    data_vars=dict(data=(['x', 'y'], np.random.rand(3, 3))),
++    coords=dict(x=[1, 2, 3], y=yCoord)
++)
++
++ds2 = xr.Dataset(
++    data_vars=dict(data=(['x', 'y'], np.random.rand(4, 3))),
++    coords=dict(x=[4, 5, 6, 7], y=yCoord)
++)
++
++try:
++    result1 = xr.combine_by_coords((ds1, ds2))
++    print("✓ Success: Non-monotonic identical coordinates handled correctly")
++    print("  Resulting y coordinate:", result1.y.values)
++except Exception as e:
++    print("✗ Failed:", e)
++
++print("\n=== Test 2: Monotonic identical coordinates (should still work) ===")
++yCoord_monotonic = ['a', 'b', 'c']  # monotonic and identical across datasets
++
++ds3 = xr.Dataset(
++    data_vars=dict(data=(['x', 'y'], np.random.rand(3, 3))),
++    coords=dict(x=[1, 2, 3], y=yCoord_monotonic)
++)
++
++ds4 = xr.Dataset(
++    data_vars=dict(data=(['x', 'y'], np.random.rand(4, 3))),
++    coords=dict(x=[4, 5, 6, 7], y=yCoord_monotonic)
++)
++
++try:
++    result2 = xr.combine_by_coords((ds3, ds4))
++    print("✓ Success: Monotonic identical coordinates handled correctly")
++    print("  Resulting y coordinate:", result2.y.values)
++except Exception as e:
++    print("✗ Failed:", e)
++
++print("\n=== Test 3: Varying coordinates (should still check monotonicity) ===")
++# Different y coordinates that should be concatenated
++ds5 = xr.Dataset(
++    data_vars=dict(data=(['x', 'y'], np.random.rand(3, 2))),
++    coords=dict(x=[1, 2, 3], y=['a', 'b'])
++)
++
++ds6 = xr.Dataset(
++    data_vars=dict(data=(['x', 'y'], np.random.rand(3, 2))),
++    coords=dict(x=[1, 2, 3], y=['c', 'd'])
++)
++
++try:
++    result3 = xr.combine_by_coords((ds5, ds6))
++    print("✓ Success: Varying coordinates handled correctly")
++    print("  Resulting y coordinate:", result3.y.values)
++except Exception as e:
++    print("✗ Failed:", e)
++
++print("\n=== Test 4: Non-monotonic varying coordinates (should fail) ===")
++# Different y coordinates that are non-monotonic - should still fail
++ds7 = xr.Dataset(
++    data_vars=dict(data=(['x', 'y'], np.random.rand(3, 2))),
++    coords=dict(x=[1, 2, 3], y=['c', 'd'])  # starts with 'c'
++)
++
++ds8 = xr.Dataset(
++    data_vars=dict(data=(['x', 'y'], np.random.rand(3, 2))),
++    coords=dict(x=[1, 2, 3], y=['a', 'b'])  # starts with 'a' - non-monotonic
++)
++
++try:
++    result4 = xr.combine_by_coords((ds7, ds8))
++    print("✗ Unexpected success: Should have failed with non-monotonic varying coordinates")
++except ValueError as e:
++    if "monotonic" in str(e):
++        print("✓ Success: Correctly failed with non-monotonic varying coordinates")
++        print("  Error:", e)
++    else:
++        print("✗ Failed with unexpected error:", e)
++except Exception as e:
++    print("✗ Failed with unexpected error:", e)
+diff --git a/test_edge_case.py b/test_edge_case.py
+new file mode 100644
+index 00000000..84db36dd
+--- /dev/null
++++ b/test_edge_case.py
+@@ -0,0 +1,39 @@
++import xarray as xr
++import numpy as np
++
++print("=== Test: Non-monotonic combined coordinates (should fail) ===")
++# Create datasets where individual coordinates are monotonic but combined result is not
++ds1 = xr.Dataset(
++    data_vars=dict(data=(['x'], [1.0])),
++    coords=dict(x=['c'])
++)
++
++ds2 = xr.Dataset(
++    data_vars=dict(data=(['x'], [2.0])),
++    coords=dict(x=['a'])
++)
++
++ds3 = xr.Dataset(
++    data_vars=dict(data=(['x'], [3.0])),
++    coords=dict(x=['b'])
++)
++
++print("Individual x coordinates:")
++print("  ds1.x:", ds1.x.values)
++print("  ds2.x:", ds2.x.values) 
++print("  ds3.x:", ds3.x.values)
++
++try:
++    result = xr.combine_by_coords((ds1, ds2, ds3))
++    print("✗ Unexpected success: Combined result should be non-monotonic")
++    print("  Combined x coordinate:", result.x.values)
++    print("  Is monotonic increasing?", result.x.to_index().is_monotonic_increasing)
++    print("  Is monotonic decreasing?", result.x.to_index().is_monotonic_decreasing)
++except ValueError as e:
++    if "monotonic" in str(e):
++        print("✓ Success: Correctly failed with non-monotonic combined coordinates")
++        print("  Error:", e)
++    else:
++        print("✗ Failed with unexpected error:", e)
++except Exception as e:
++    print("✗ Failed with unexpected error:", e)
+diff --git a/test_true_failure.py b/test_true_failure.py
+new file mode 100644
+index 00000000..975ded7b
+--- /dev/null
++++ b/test_true_failure.py
+@@ -0,0 +1,30 @@
++import xarray as xr
++import numpy as np
++
++print("=== Test: Non-monotonic single dataset coordinates ===")
++# This should be the case that actually fails - individual datasets have non-monotonic coords
++ds1 = xr.Dataset(
++    data_vars=dict(data=(['x'], [1.0, 2.0])),
++    coords=dict(x=['b', 'a'])  # non-monotonic within single dataset
++)
++
++ds2 = xr.Dataset(
++    data_vars=dict(data=(['x'], [3.0, 4.0])),
++    coords=dict(x=['c', 'd'])  # monotonic
++)
++
++print("ds1.x:", ds1.x.values)
++print("ds2.x:", ds2.x.values)
++
++try:
++    result = xr.combine_by_coords((ds1, ds2))
++    print("✗ Unexpected success")
++    print("  Result:", result.x.values)
++except ValueError as e:
++    if "monotonically increasing nor monotonically decreasing" in str(e):
++        print("✓ Success: Correctly failed with non-monotonic individual coordinates")
++        print("  Error:", e)
++    else:
++        print("✗ Failed with different error:", e)
++except Exception as e:
++    print("✗ Failed with unexpected error:", e)
+diff --git a/xarray/core/combine.py b/xarray/core/combine.py
+index 37ae903b..e02a3e6d 100644
+--- a/xarray/core/combine.py
++++ b/xarray/core/combine.py
+@@ -501,7 +501,7 @@ def combine_by_coords(datasets, compat='no_conflicts', data_vars='all',
+                                    fill_value=fill_value)
+ 
+         # Check the overall coordinates are monotonically increasing
+-        for dim in concatenated.dims:
++        for dim in concat_dims:
+             if dim in concatenated:
+                 indexes = concatenated.indexes.get(dim)
+                 if not (indexes.is_monotonic_increasing
+@@ -515,10 +515,6 @@ def combine_by_coords(datasets, compat='no_conflicts', data_vars='all',
+                  fill_value=fill_value)
+ 
+ 
+-# Everything beyond here is only needed until the deprecation cycle in #2616
+-# is completed
+-
+-
+ _CONCAT_DIM_DEFAULT = '__infer_concat_dim__'
+ 
+ 

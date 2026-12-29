@@ -1,0 +1,252 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..e1a03ee741
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,62 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        '__main__',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++
++# Test case 1: parent_link=True field comes first (should work)
++class Document1(models.Model):
++    pass
++
++class Picking1(Document1):
++    document_ptr = models.OneToOneField(Document1, on_delete=models.CASCADE, parent_link=True, related_name='+')
++    origin = models.OneToOneField(Document1, related_name='picking1', on_delete=models.PROTECT)
++
++# Test case 2: parent_link=True field comes second (was broken, now should work)
++class Document2(models.Model):
++    pass
++
++class Picking2(Document2):
++    origin = models.OneToOneField(Document2, related_name='picking2', on_delete=models.PROTECT)
++    document_ptr = models.OneToOneField(Document2, on_delete=models.CASCADE, parent_link=True, related_name='+')
++
++# Test case 3: Multiple OneToOne fields, one with parent_link=True in the middle
++class Document3(models.Model):
++    pass
++
++class Picking3(Document3):
++    field1 = models.OneToOneField(Document3, related_name='picking3_field1', on_delete=models.PROTECT)
++    document_ptr = models.OneToOneField(Document3, on_delete=models.CASCADE, parent_link=True, related_name='+')
++    field2 = models.OneToOneField(Document3, related_name='picking3_field2', on_delete=models.PROTECT)
++
++print("SUCCESS: All test cases work as expected")
++
++# Verify parent links are correctly identified
++for i, picking_class in enumerate([Picking1, Picking2, Picking3], 1):
++    print(f"Test case {i}:")
++    for base, field in picking_class._meta.parents.items():
++        if field:
++            has_parent_link = getattr(field.remote_field, 'parent_link', False)
++            print(f"  Base: {base.__name__}, Field: {field.name}, parent_link: {has_parent_link}")
++        else:
++            print(f"  Base: {base.__name__}, Field: None")
+diff --git a/debug_parent_link.py b/debug_parent_link.py
+new file mode 100644
+index 0000000000..4a4aa42c22
+--- /dev/null
++++ b/debug_parent_link.py
+@@ -0,0 +1,48 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        '__main__',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++
++# Test case 2: This should work but currently fails
++class Document2(models.Model):
++    pass
++
++try:
++    class Picking2(Document2):
++        origin = models.OneToOneField(Document2, related_name='picking', on_delete=models.PROTECT)
++        document_ptr = models.OneToOneField(Document2, on_delete=models.CASCADE, parent_link=True, related_name='+')
++    
++    # Debug: Let's examine the parents dictionary
++    print("Parents dictionary:", Picking2._meta.parents)
++    for base, field in Picking2._meta.parents.items():
++        if field:
++            print(f"Base: {base}, Field: {field.name}, parent_link: {getattr(field.remote_field, 'parent_link', False)}")
++        else:
++            print(f"Base: {base}, Field: None")
++    
++    print("SUCCESS: Test case works as expected")
++except Exception as e:
++    print(f"ERROR: {e}")
++    import traceback
++    traceback.print_exc()
+diff --git a/django/db/models/base.py b/django/db/models/base.py
+index 8ea6c05ef9..f7f37f65d5 100644
+--- a/django/db/models/base.py
++++ b/django/db/models/base.py
+@@ -204,7 +204,12 @@ class ModelBase(type):
+             for field in base._meta.local_fields:
+                 if isinstance(field, OneToOneField):
+                     related = resolve_relation(new_class, field.remote_field.model)
+-                    parent_links[make_model_tuple(related)] = field
++                    related_key = make_model_tuple(related)
++                    # Prioritize fields with parent_link=True
++                    if (related_key not in parent_links or 
++                            (getattr(field.remote_field, "parent_link", False) and 
++                             (parent_links[related_key] is not None and not getattr(parent_links[related_key].remote_field, "parent_link", False)))):
++                        parent_links[related_key] = field
+ 
+         # Track fields inherited from base models.
+         inherited_attributes = set()
+diff --git a/django/db/models/options.py b/django/db/models/options.py
+index a375f6ba1d..7ad8761d23 100644
+--- a/django/db/models/options.py
++++ b/django/db/models/options.py
+@@ -241,8 +241,9 @@ class Options:
+         if self.pk is None:
+             if self.parents:
+                 # Promote the first parent link in lieu of adding yet another
+-                # field.
+-                field = next(iter(self.parents.values()))
++                # Look for a parent link with parent_link=True, otherwise use the first one
++                parent_link_fields = [f for f in self.parents.values() if f and getattr(f.remote_field, "parent_link", False)]
++                field = parent_link_fields[0] if parent_link_fields else next(iter(self.parents.values()))
+                 # Look for a local field with the same name as the
+                 # first parent link. If a local field has already been
+                 # created, use it instead of promoting the parent
+diff --git a/simple_test.py b/simple_test.py
+new file mode 100644
+index 0000000000..0adad3820c
+--- /dev/null
++++ b/simple_test.py
+@@ -0,0 +1,39 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        '__main__',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++
++# Simple test case
++class Document(models.Model):
++    pass
++
++try:
++    class Picking(Document):
++        origin = models.OneToOneField(Document, related_name='picking', on_delete=models.PROTECT)
++        document_ptr = models.OneToOneField(Document, on_delete=models.CASCADE, parent_link=True, related_name='+')
++    
++    print("SUCCESS: Model created successfully")
++    print("Parents:", [(str(base), field.name if field else None) for base, field in Picking._meta.parents.items()])
++except Exception as e:
++    print(f"ERROR: {e}")
+diff --git a/test_parent_link_issue.py b/test_parent_link_issue.py
+new file mode 100644
+index 0000000000..1485252162
+--- /dev/null
++++ b/test_parent_link_issue.py
+@@ -0,0 +1,45 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        '__main__',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++
++# Test case 1: This should work (parent_link=True field comes first)
++class Document1(models.Model):
++    pass
++
++class Picking1(Document1):
++    document_ptr = models.OneToOneField(Document1, on_delete=models.CASCADE, parent_link=True, related_name='+')
++    origin = models.OneToOneField(Document1, related_name='picking', on_delete=models.PROTECT)
++
++# Test case 2: This should also work but currently fails (parent_link=True field comes second)
++class Document2(models.Model):
++    pass
++
++try:
++    class Picking2(Document2):
++        origin = models.OneToOneField(Document2, related_name='picking', on_delete=models.PROTECT)
++        document_ptr = models.OneToOneField(Document2, on_delete=models.CASCADE, parent_link=True, related_name='+')
++    print("SUCCESS: Both test cases work as expected")
++except Exception as e:
++    print(f"ERROR: {e}")

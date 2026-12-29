@@ -1,0 +1,239 @@
+diff --git a/debug_lasso_lars_ic.py b/debug_lasso_lars_ic.py
+new file mode 100644
+index 000000000..5dec963cb
+--- /dev/null
++++ b/debug_lasso_lars_ic.py
+@@ -0,0 +1,41 @@
++#!/usr/bin/env python3
++"""
++Debug script to understand the LassoLarsIC copy_X behavior
++"""
++import numpy as np
++from sklearn.linear_model import LassoLarsIC
++
++# Create some sample data
++X = np.array([[1, 2], [3, 4], [5, 6]], dtype=np.float64)
++y = np.array([1, 2, 3], dtype=np.float64)
++
++print("Debugging LassoLarsIC copy_X behavior:")
++
++# Test case that's failing: Initialize with copy_X=False, override with copy_X=True in fit
++print("\nTest: Initialize with copy_X=False, override with copy_X=True in fit")
++lasso = LassoLarsIC(copy_X=False)
++print(f"Initialization copy_X: {lasso.copy_X}")
++
++# Make a copy of X to check if it gets modified
++X_original = X.copy()
++print(f"X before fit:\n{X}")
++
++# Monkey patch the fit method to add debug prints
++original_fit = lasso.fit
++
++def debug_fit(X, y, copy_X=None):
++    print(f"fit() called with copy_X={copy_X}")
++    result = original_fit(X, y, copy_X=copy_X)
++    print(f"After fit, lasso.copy_X = {lasso.copy_X}")
++    return result
++
++lasso.fit = debug_fit
++
++# Call fit with copy_X=True
++lasso.fit(X, y, copy_X=True)
++
++# Check if X was modified
++X_modified = not np.array_equal(X, X_original)
++print(f"X after fit:\n{X}")
++print(f"X was modified during fit: {X_modified}")
++print(f"Expected: X should NOT be modified when copy_X=True")
+diff --git a/final_test_lasso_lars_ic.py b/final_test_lasso_lars_ic.py
+new file mode 100644
+index 000000000..f2fc1941f
+--- /dev/null
++++ b/final_test_lasso_lars_ic.py
+@@ -0,0 +1,61 @@
++#!/usr/bin/env python3
++"""
++Final test to confirm LassoLarsIC copy_X fix is working correctly
++"""
++import numpy as np
++from sklearn.linear_model import LassoLarsIC
++
++# Create some sample data
++X = np.array([[1, 2], [3, 4], [5, 6]], dtype=np.float64)
++y = np.array([1, 2, 3], dtype=np.float64)
++
++print("Final test of LassoLarsIC copy_X fix:")
++
++# Test 1: Initialize with copy_X=False, call fit without copy_X
++print("\nTest 1: Initialize with copy_X=False, call fit without copy_X")
++lasso1 = LassoLarsIC(copy_X=False)
++print(f"Initialization copy_X: {lasso1.copy_X}")
++X_original = X.copy()
++lasso1.fit(X, y)
++X_modified = not np.array_equal(X, X_original)
++print(f"X was modified during fit: {X_modified}")
++print(f"Expected: X SHOULD be modified (copy_X=False means overwrite X)")
++print(f"Result: {'PASS' if X_modified else 'FAIL'}")
++
++# Test 2: Initialize with copy_X=True, call fit without copy_X
++print("\nTest 2: Initialize with copy_X=True, call fit without copy_X")
++X = np.array([[1, 2], [3, 4], [5, 6]], dtype=np.float64)  # Reset X
++lasso2 = LassoLarsIC(copy_X=True)
++print(f"Initialization copy_X: {lasso2.copy_X}")
++X_original = X.copy()
++lasso2.fit(X, y)
++X_modified = not np.array_equal(X, X_original)
++print(f"X was modified during fit: {X_modified}")
++print(f"Expected: X should NOT be modified (copy_X=True means copy X)")
++print(f"Result: {'PASS' if not X_modified else 'FAIL'}")
++
++# Test 3: Initialize with copy_X=False, but override with copy_X=True in fit
++print("\nTest 3: Initialize with copy_X=False, override with copy_X=True in fit")
++X = np.array([[1, 2], [3, 4], [5, 6]], dtype=np.float64)  # Reset X
++lasso3 = LassoLarsIC(copy_X=False)
++print(f"Initialization copy_X: {lasso3.copy_X}")
++X_original = X.copy()
++lasso3.fit(X, y, copy_X=True)
++X_modified = not np.array_equal(X, X_original)
++print(f"X was modified during fit: {X_modified}")
++print(f"Expected: X should NOT be modified (copy_X=True override means copy X)")
++print(f"Result: {'PASS' if not X_modified else 'FAIL'}")
++
++# Test 4: Initialize with copy_X=True, but override with copy_X=False in fit
++print("\nTest 4: Initialize with copy_X=True, override with copy_X=False in fit")
++X = np.array([[1, 2], [3, 4], [5, 6]], dtype=np.float64)  # Reset X
++lasso4 = LassoLarsIC(copy_X=True)
++print(f"Initialization copy_X: {lasso4.copy_X}")
++X_original = X.copy()
++lasso4.fit(X, y, copy_X=False)
++X_modified = not np.array_equal(X, X_original)
++print(f"X was modified during fit: {X_modified}")
++print(f"Expected: X SHOULD be modified (copy_X=False override means overwrite X)")
++print(f"Result: {'PASS' if X_modified else 'FAIL'}")
++
++print("\nSummary: All tests should show PASS if the fix is working correctly!")
+diff --git a/sklearn/linear_model/least_angle.py b/sklearn/linear_model/least_angle.py
+index 03b34a0dc..6ef509a23 100644
+--- a/sklearn/linear_model/least_angle.py
++++ b/sklearn/linear_model/least_angle.py
+@@ -1479,7 +1479,7 @@ class LassoLarsIC(LassoLars):
+         self.eps = eps
+         self.fit_path = True
+ 
+-    def fit(self, X, y, copy_X=True):
++    def fit(self, X, y, copy_X=None):
+         """Fit the model using X, y as training data.
+ 
+         Parameters
+@@ -1499,9 +1499,13 @@ class LassoLarsIC(LassoLars):
+             returns an instance of self.
+         """
+         X, y = check_X_y(X, y, y_numeric=True)
++        
++        # Handle copy_X parameter: use self.copy_X if copy_X is None
++        if copy_X is None:
++            copy_X = self.copy_X
+ 
+         X, y, Xmean, ymean, Xstd = LinearModel._preprocess_data(
+-            X, y, self.fit_intercept, self.normalize, self.copy_X)
++            X, y, self.fit_intercept, self.normalize, copy_X)
+         max_iter = self.max_iter
+ 
+         Gram = self.precompute
+diff --git a/test_lasso_lars_ic_fix.py b/test_lasso_lars_ic_fix.py
+new file mode 100644
+index 000000000..069c2057b
+--- /dev/null
++++ b/test_lasso_lars_ic_fix.py
+@@ -0,0 +1,56 @@
++#!/usr/bin/env python3
++"""
++Script to test that the LassoLarsIC copy_X fix is working correctly
++"""
++import numpy as np
++from sklearn.linear_model import LassoLarsIC
++
++# Create some sample data
++X = np.array([[1, 2], [3, 4], [5, 6]], dtype=np.float64)
++y = np.array([1, 2, 3], dtype=np.float64)
++
++print("Testing LassoLarsIC copy_X fix:")
++
++# Test 1: Initialize with copy_X=False, call fit without specifying copy_X
++print("\nTest 1: Initialize with copy_X=False, call fit without copy_X")
++lasso1 = LassoLarsIC(copy_X=False)
++print(f"Initialization copy_X: {lasso1.copy_X}")
++
++# Make a copy of X to check if it gets modified
++X_original = X.copy()
++lasso1.fit(X, y)
++
++# Check if X was modified (it shouldn't be if copy_X=False is working correctly)
++X_modified = not np.array_equal(X, X_original)
++print(f"X was modified during fit: {X_modified}")
++print(f"Expected: X should NOT be modified (copy_X=False from initialization should be respected)")
++
++# Test 2: Initialize with copy_X=True, call fit without specifying copy_X
++print("\nTest 2: Initialize with copy_X=True, call fit without copy_X")
++lasso2 = LassoLarsIC(copy_X=True)
++print(f"Initialization copy_X: {lasso2.copy_X}")
++
++# Make a copy of X to check if it gets modified
++X_original = X.copy()
++lasso2.fit(X, y)
++
++# Check if X was modified (it shouldn't be if copy_X=True is working correctly)
++X_modified = not np.array_equal(X, X_original)
++print(f"X was modified during fit: {X_modified}")
++print(f"Expected: X should NOT be modified (copy_X=True from initialization should be respected)")
++
++# Test 3: Initialize with copy_X=False, but override with copy_X=True in fit
++print("\nTest 3: Initialize with copy_X=False, but override with copy_X=True in fit")
++lasso3 = LassoLarsIC(copy_X=False)
++print(f"Initialization copy_X: {lasso3.copy_X}")
++
++# Make a copy of X to check if it gets modified
++X_original = X.copy()
++lasso3.fit(X, y, copy_X=True)
++
++# Check if X was modified (it shouldn't be if copy_X=True is working correctly)
++X_modified = not np.array_equal(X, X_original)
++print(f"X was modified during fit: {X_modified}")
++print(f"Expected: X should NOT be modified (copy_X=True from fit parameter should override initialization)")
++
++print("\nIf all tests show the expected behavior, the fix is working correctly!")
+diff --git a/test_lasso_lars_ic_issue.py b/test_lasso_lars_ic_issue.py
+new file mode 100644
+index 000000000..7d2e9d51e
+--- /dev/null
++++ b/test_lasso_lars_ic_issue.py
+@@ -0,0 +1,29 @@
++#!/usr/bin/env python3
++"""
++Script to reproduce the LassoLarsIC copy_X issue
++"""
++import numpy as np
++from sklearn.linear_model import LassoLarsIC
++
++# Create some sample data
++X = np.array([[1, 2], [3, 4], [5, 6]])
++y = np.array([1, 2, 3])
++
++print("Testing LassoLarsIC copy_X behavior:")
++
++# Test 1: Initialize with copy_X=False, call fit without specifying copy_X
++print("\nTest 1: Initialize with copy_X=False, call fit without copy_X")
++lasso1 = LassoLarsIC(copy_X=False)
++print(f"Initialization copy_X: {lasso1.copy_X}")
++# This should use copy_X=False but will actually use copy_X=True due to the bug
++lasso1.fit(X, y)
++print("After fit, the model was created (but used wrong copy_X value internally)")
++
++# Test 2: Initialize with copy_X=False, call fit with copy_X=False explicitly
++print("\nTest 2: Initialize with copy_X=False, call fit with copy_X=False explicitly")
++lasso2 = LassoLarsIC(copy_X=False)
++print(f"Initialization copy_X: {lasso2.copy_X}")
++lasso2.fit(X, y, copy_X=False)
++print("After fit, the model was created with correct copy_X=False")
++
++print("\nIssue: In Test 1, the copy_X=False from initialization is ignored!")

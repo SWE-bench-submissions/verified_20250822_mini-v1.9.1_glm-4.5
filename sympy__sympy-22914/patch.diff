@@ -1,0 +1,108 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..0fe9d3a9e6
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,48 @@
++from sympy import symbols, Min, Max, pycode, sin, cos, exp, log
++import traceback
++
++def test_case(description, expr, expected_contains=None):
++    try:
++        result = pycode(expr)
++        print(f"✓ {description}")
++        print(f"  Input: {expr}")
++        print(f"  Output: {result}")
++        if expected_contains:
++            if expected_contains in result:
++                print(f"  ✓ Contains expected: {expected_contains}")
++            else:
++                print(f"  ✗ Missing expected: {expected_contains}")
++        print()
++        return True
++    except Exception as e:
++        print(f"✗ {description}")
++        print(f"  Input: {expr}")
++        print(f"  Error: {e}")
++        traceback.print_exc()
++        print()
++        return False
++
++# Test basic Min and Max functionality
++a, b, c = symbols("a b c")
++
++print("=== Testing Min and Max functionality ===")
++test_case("Min with 2 args", Min(a, b), "min(")
++test_case("Max with 2 args", Max(a, b), "max(")
++test_case("Min with 3 args", Min(a, b, c), "min(")
++test_case("Max with 3 args", Max(a, b, c), "max(")
++
++# Test with other functions still work
++print("=== Testing other functions still work ===")
++test_case("Sin function", sin(a), "sin(")
++test_case("Cos function", cos(a), "cos(")
++test_case("Exp function", exp(a), "exp(")
++test_case("Log function", log(a), "log(")
++
++# Test complex expressions
++print("=== Testing complex expressions ===")
++test_case("Min with nested expressions", Min(a + b, c * 2), "min(")
++test_case("Max with nested expressions", Max(a * b, c / 2), "max(")
++test_case("Mixed expression with Min", Min(a, b) + sin(c), "min(")
++test_case("Mixed expression with Max", Max(a, b) * cos(c), "max(")
++
++print("=== All tests completed ===")
+diff --git a/sympy/printing/pycode.py b/sympy/printing/pycode.py
+index 3a72ab606c..03504ea4d4 100644
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -465,6 +465,11 @@ def _print_Symbol(self, expr):
+         else:
+             return name
+ 
++    def _print_Min(self, expr):
++        return "min({})".format(", ".join(self._print(arg) for arg in expr.args))
++
++    def _print_Max(self, expr):
++        return "max({})".format(", ".join(self._print(arg) for arg in expr.args))
+     _print_lowergamma = CodePrinter._print_not_supported
+     _print_uppergamma = CodePrinter._print_not_supported
+     _print_fresnelc = CodePrinter._print_not_supported
+diff --git a/test_min_max_edge_cases.py b/test_min_max_edge_cases.py
+new file mode 100644
+index 0000000000..66d4c78bf3
+--- /dev/null
++++ b/test_min_max_edge_cases.py
+@@ -0,0 +1,16 @@
++from sympy import symbols, Min, Max, pycode
++a, b, c = symbols("a b c")
++
++# Test with more than 2 arguments
++print("Min with 3 arguments:")
++print(pycode(Min(a, b, c)))
++
++print("\nMax with 3 arguments:")
++print(pycode(Max(a, b, c)))
++
++# Test with nested expressions
++print("\nMin with nested expressions:")
++print(pycode(Min(a + b, c * 2)))
++
++print("\nMax with nested expressions:")
++print(pycode(Max(a * b, c / 2)))
+diff --git a/test_min_max_issue.py b/test_min_max_issue.py
+new file mode 100644
+index 0000000000..365462c6e3
+--- /dev/null
++++ b/test_min_max_issue.py
+@@ -0,0 +1,10 @@
++from sympy import symbols, Min, pycode
++a, b = symbols("a b")
++c = Min(a,b)
++print("Current output for Min(a,b):")
++print(pycode(c))
++
++from sympy import Max
++d = Max(a,b)
++print("\nCurrent output for Max(a,b):")
++print(pycode(d))

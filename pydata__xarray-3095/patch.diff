@@ -1,0 +1,209 @@
+diff --git a/debug_class.py b/debug_class.py
+new file mode 100644
+index 00000000..97d8f088
+--- /dev/null
++++ b/debug_class.py
+@@ -0,0 +1,15 @@
++import xarray as xr
++
++# Create a dataset with unicode indices
++ds = xr.Dataset(
++    coords={'x': ['foo'], 'y': ('x', ['bar'])},
++    data_vars={'z': ('x', ['baz'])})
++
++print("Type of x coordinate:", type(ds.x))
++print("Type of x variable:", type(ds.x.variable))
++print("Class of x variable:", ds.x.variable.__class__)
++print("MRO:", ds.x.variable.__class__.__mro__)
++print("Type of x._data:", type(ds.x.variable._data))
++print("x._data:", ds.x.variable._data)
++print("x.dtype:", ds.x.dtype)
++print("x.variable.dtype:", ds.x.variable.dtype)
+diff --git a/final_test.py b/final_test.py
+new file mode 100644
+index 00000000..c48947fc
+--- /dev/null
++++ b/final_test.py
+@@ -0,0 +1,59 @@
++import xarray as xr
++import copy
++import numpy as np
++
++# Test the exact scenario from the PR description
++print("=== PR Description Test Case ===")
++ds = xr.Dataset(
++    coords={'x': ['foo'], 'y': ('x', ['bar'])},
++    data_vars={'z': ('x', ['baz'])})
++
++print("Original ds:")
++print(ds)
++print("\nOriginal x dtype:", ds.x.dtype)
++
++print("\nds.copy():")
++ds_copy = ds.copy()
++print(ds_copy)
++print("x dtype after copy():", ds_copy.x.dtype)
++
++print("\nds.copy(deep=True):")
++ds_deep_copy = ds.copy(deep=True)
++print(ds_deep_copy)
++print("x dtype after copy(deep=True):", ds_deep_copy.x.dtype)
++
++print("\nds.z.copy():")
++da_copy = ds.z.copy()
++print(da_copy)
++print("x dtype after DataArray.copy():", da_copy.x.dtype)
++
++print("\nds.z.copy(deep=True):")
++da_deep_copy = ds.z.copy(deep=True)
++print(da_deep_copy)
++print("x dtype after DataArray.copy(deep=True):", da_deep_copy.x.dtype)
++
++# Test copy.copy and copy.deepcopy as mentioned in PR
++print("\n=== copy.copy and copy.deepcopy tests ===")
++import copy
++
++print("\ncopy.copy(ds):")
++ds_copy_copy = copy.copy(ds)
++print(ds_copy_copy)
++print("x dtype after copy.copy(ds):", ds_copy_copy.x.dtype)
++
++print("\ncopy.deepcopy(ds):")
++ds_deepcopy = copy.deepcopy(ds)
++print(ds_deepcopy)
++print("x dtype after copy.deepcopy(ds):", ds_deepcopy.x.dtype)
++
++print("\ncopy.copy(ds.z):")
++da_copy_copy = copy.copy(ds.z)
++print(da_copy_copy)
++print("x dtype after copy.copy(ds.z):", da_copy_copy.x.dtype)
++
++print("\ncopy.deepcopy(ds.z):")
++da_deepcopy = copy.deepcopy(ds.z)
++print(da_deepcopy)
++print("x dtype after copy.deepcopy(ds.z):", da_deepcopy.x.dtype)
++
++print("\n=== All tests completed successfully! ===")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..41f12122
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,30 @@
++import xarray as xr
++
++# Create a dataset with unicode indices as described in the PR
++ds = xr.Dataset(
++    coords={'x': ['foo'], 'y': ('x', ['bar'])},
++    data_vars={'z': ('x', ['baz'])})
++
++print("Original dataset:")
++print(ds)
++print("\nOriginal x coordinate dtype:", ds.x.dtype)
++
++print("\nDataset.copy():")
++ds_copy = ds.copy()
++print(ds_copy)
++print("x coordinate dtype after copy():", ds_copy.x.dtype)
++
++print("\nDataset.copy(deep=True):")
++ds_deep_copy = ds.copy(deep=True)
++print(ds_deep_copy)
++print("x coordinate dtype after copy(deep=True):", ds_deep_copy.x.dtype)
++
++print("\nDataArray.copy():")
++da_copy = ds.z.copy()
++print(da_copy)
++print("x coordinate dtype after DataArray.copy():", da_copy.x.dtype)
++
++print("\nDataArray.copy(deep=True):")
++da_deep_copy = ds.z.copy(deep=True)
++print(da_deep_copy)
++print("x coordinate dtype after DataArray.copy(deep=True):", da_deep_copy.x.dtype)
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 00000000..77ab4f23
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,40 @@
++import xarray as xr
++import numpy as np
++import pandas as pd
++
++# Test with different unicode string lengths
++print("=== Testing different unicode string lengths ===")
++ds1 = xr.Dataset(coords={'x': ['a', 'bb', 'ccc']})
++print("Original:", ds1.x.dtype)
++print("copy():", ds1.copy().x.dtype)
++print("copy(deep=True):", ds1.copy(deep=True).x.dtype)
++
++# Test with non-unicode data
++print("\n=== Testing non-unicode data ===")
++ds2 = xr.Dataset(coords={'x': [1, 2, 3]})
++print("Original:", ds2.x.dtype)
++print("copy():", ds2.copy().x.dtype)
++print("copy(deep=True):", ds2.copy(deep=True).x.dtype)
++
++# Test with mixed data types
++print("\n=== Testing mixed data types ===")
++ds3 = xr.Dataset(coords={'x': [1.5, 2.5, 3.5]})
++print("Original:", ds3.x.dtype)
++print("copy():", ds3.copy().x.dtype)
++print("copy(deep=True):", ds3.copy(deep=True).x.dtype)
++
++# Test with datetime
++print("\n=== Testing datetime data ===")
++dates = pd.date_range('2020-01-01', periods=3)
++ds4 = xr.Dataset(coords={'x': dates})
++print("Original:", ds4.x.dtype)
++print("copy():", ds4.copy().x.dtype)
++print("copy(deep=True):", ds4.copy(deep=True).x.dtype)
++
++# Test with categorical data
++print("\n=== Testing categorical data ===")
++cat_data = pd.Categorical(['a', 'b', 'a'])
++ds5 = xr.Dataset(coords={'x': cat_data})
++print("Original:", ds5.x.dtype)
++print("copy():", ds5.copy().x.dtype)
++print("copy(deep=True):", ds5.copy(deep=True).x.dtype)
+diff --git a/test_pandas_copy.py b/test_pandas_copy.py
+new file mode 100644
+index 00000000..dc9f54b6
+--- /dev/null
++++ b/test_pandas_copy.py
+@@ -0,0 +1,22 @@
++import pandas as pd
++import numpy as np
++
++# Create a pandas Index with unicode dtype
++original_index = pd.Index(['foo'], dtype='<U3')
++print("Original index:", original_index)
++print("Original index dtype:", original_index.dtype)
++
++# Test deep copy
++copied_index = original_index.copy(deep=True)
++print("Copied index:", copied_index)
++print("Copied index dtype:", copied_index.dtype)
++
++# Test shallow copy  
++shallow_copied_index = original_index.copy(deep=False)
++print("Shallow copied index:", shallow_copied_index)
++print("Shallow copied index dtype:", shallow_copied_index.dtype)
++
++# Test numpy array conversion
++arr = np.array(original_index)
++print("Numpy array from index:", arr)
++print("Numpy array dtype:", arr.dtype)
+diff --git a/xarray/core/variable.py b/xarray/core/variable.py
+index 379be8f5..16e4743c 100644
+--- a/xarray/core/variable.py
++++ b/xarray/core/variable.py
+@@ -1947,7 +1947,7 @@ class IndexVariable(Variable):
+                 # point, which doesn't have a copy method, so make a deep copy
+                 # of the underlying `pandas.MultiIndex` and create a new
+                 # `PandasIndexAdapter` instance with it.
+-                data = PandasIndexAdapter(self._data.array.copy(deep=True))
++                data = PandasIndexAdapter(self._data.array.copy(deep=True), dtype=self.dtype)
+             else:
+                 data = self._data
+         else:

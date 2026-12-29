@@ -1,0 +1,173 @@
+diff --git a/check_types.py b/check_types.py
+new file mode 100644
+index 0000000000..27fa056076
+--- /dev/null
++++ b/check_types.py
+@@ -0,0 +1,13 @@
++from sympy import Poly, S, Mul
++from sympy.abc import x
++
++result = x*Poly(x)
++print("x*Poly(x) =", result)
++print("type(x*Poly(x)) =", type(result))
++print("isinstance(x*Poly(x), Mul) =", isinstance(result, Mul))
++
++# Let's also check the args of the result
++if hasattr(result, 'args'):
++    print("args =", result.args)
++    for i, arg in enumerate(result.args):
++        print(f"  arg[{i}] = {arg}, type = {type(arg)}")
+diff --git a/debug_detailed.py b/debug_detailed.py
+new file mode 100644
+index 0000000000..72323e4406
+--- /dev/null
++++ b/debug_detailed.py
+@@ -0,0 +1,28 @@
++from sympy import Poly, S
++from sympy.abc import x
++
++print("Detailed debugging:")
++print("x*Poly(x) =", x*Poly(x))
++print("type(x) =", type(x))
++print("type(Poly(x)) =", type(Poly(x)))
++
++# Let's see what happens when we call __rmul__ directly
++poly = Poly(x)
++print("Direct call to poly.__rmul__(x) =", poly.__rmul__(x))
++
++# Let's see what as_expr() returns
++print("poly.as_expr() =", poly.as_expr())
++print("type(poly.as_expr()) =", type(poly.as_expr()))
++
++# Let's see what happens when we multiply as_expr() with x
++result = poly.as_expr() * x
++print("poly.as_expr() * x =", result)
++print("type(result) =", type(result))
++
++# Let's try to convert back to Poly
++try:
++    poly_result = Poly(result, x)
++    print("Poly(result, x) =", poly_result)
++    print("type(poly_result) =", type(poly_result))
++except Exception as e:
++    print("Error converting to Poly:", e)
+diff --git a/debug_poly_issue.py b/debug_poly_issue.py
+new file mode 100644
+index 0000000000..222d694e7b
+--- /dev/null
++++ b/debug_poly_issue.py
+@@ -0,0 +1,17 @@
++from sympy import Poly, S
++from sympy.abc import x
++
++print("Debugging Poly multiplication issue:")
++print("Poly(x).as_expr() =", Poly(x).as_expr())
++print("type(Poly(x).as_expr()) =", type(Poly(x).as_expr()))
++
++result = Poly(x).as_expr() * x
++print("Poly(x).as_expr() * x =", result)
++print("type(result) =", type(result))
++
++# Try to convert back to Poly
++try:
++    poly_result = Poly(result, x)
++    print("Poly(result, x) =", poly_result)
++except Exception as e:
++    print("Error converting to Poly:", e)
+diff --git a/debug_with_prints.py b/debug_with_prints.py
+new file mode 100644
+index 0000000000..8b3928d6bc
+--- /dev/null
++++ b/debug_with_prints.py
+@@ -0,0 +1,16 @@
++from sympy import Poly, S
++from sympy.abc import x
++
++# Let's monkey patch the __rmul__ method to add debug prints
++original_rmul = Poly.__rmul__
++
++def debug_rmul(f, g):
++    print(f"DEBUG: __rmul__ called with f={f}, g={g}, type(f)={type(f)}, type(g)={type(g)}")
++    result = original_rmul(f, g)
++    print(f"DEBUG: __rmul__ returning {result}")
++    return result
++
++Poly.__rmul__ = debug_rmul
++
++print("Testing with debug prints:")
++print("x*Poly(x) =", x*Poly(x))
+diff --git a/sympy/polys/polytools.py b/sympy/polys/polytools.py
+index d5ac051f63..f3fcc524c4 100644
+--- a/sympy/polys/polytools.py
++++ b/sympy/polys/polytools.py
+@@ -60,6 +60,7 @@
+ 
+ @public
+ class Poly(Expr):
++    _op_priority = 15.0  # Higher than default to ensure __rmul__ is called
+     """
+     Generic class for representing and operating on polynomial expressions.
+     Subclasses Expr class.
+@@ -4053,7 +4054,11 @@ def __rmul__(f, g):
+             try:
+                 g = f.__class__(g, *f.gens)
+             except PolynomialError:
+-                return g*f.as_expr()
++                result = f.as_expr()*g
++                try:
++                    return f.__class__(result, *f.gens)
++                except PolynomialError:
++                    return result
+ 
+         return g.mul(f)
+ 
+diff --git a/temp_rmul_method.py b/temp_rmul_method.py
+new file mode 100644
+index 0000000000..340f6492c1
+--- /dev/null
++++ b/temp_rmul_method.py
+@@ -0,0 +1,13 @@
++    @_sympifyit('g', NotImplemented)
++    def __rmul__(f, g):
++        if not g.is_Poly:
++            try:
++                g = f.__class__(g, *f.gens)
++            except PolynomialError:
++                result = f.as_expr()*g
++                try:
++                    return f.__class__(result, *f.gens)
++                except PolynomialError:
++                    return result
++
++        return g.mul(f)
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..f78e994782
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,10 @@
++from sympy import Poly, S
++from sympy.abc import x, y
++
++print("Testing edge cases:")
++print("y*Poly(x) =", y*Poly(x))
++print("Poly(x)*y =", Poly(x)*y)
++print("(x+1)*Poly(x) =", (x+1)*Poly(x))
++print("Poly(x)*(x+1) =", Poly(x)*(x+1))
++print("2*x*Poly(x) =", 2*x*Poly(x))
++print("x*2*Poly(x) =", x*2*Poly(x))
+diff --git a/test_poly_issue.py b/test_poly_issue.py
+new file mode 100644
+index 0000000000..5f7e6b9b7d
+--- /dev/null
++++ b/test_poly_issue.py
+@@ -0,0 +1,9 @@
++from sympy import Poly, S
++from sympy.abc import x
++
++print("Testing Poly multiplication issue:")
++print("Poly(x)*x =", Poly(x)*x)
++print("x*Poly(x) =", x*Poly(x))
++print("-2*Poly(x) =", -2*Poly(x))
++print("S(-2)*Poly(x) =", S(-2)*Poly(x))
++print("Poly(x)*S(-2) =", Poly(x)*S(-2))

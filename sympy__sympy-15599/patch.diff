@@ -1,0 +1,226 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..f7ea10dfba
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,59 @@
++#!/usr/bin/env python3
++
++from sympy import Symbol, Mod
++from sympy.core.sympify import sympify
++
++def test_mod_simplification():
++    i = Symbol('i', integer=True)
++    k = Symbol('k', integer=True)
++    x = Symbol('x')
++    y = Symbol('y')
++    
++    print("Testing Mod(3*i, 2) simplification:")
++    result = Mod(3*i, 2)
++    expected = Mod(i, 2)
++    print(f"Mod(3*i, 2) = {result}")
++    print(f"Expected: {expected}")
++    print(f"Match: {result == expected}")
++    print()
++    
++    print("Testing sympify('3*k%2') simplification:")
++    result = sympify('3*k%2')
++    expected = Mod(k, 2)
++    print(f"sympify('3*k%2') = {result}")
++    print(f"Expected: {expected}")
++    print(f"Match: {str(result) == str(expected)}")
++    print()
++    
++    print("Testing other cases to ensure no regression:")
++    
++    # Test case from existing tests
++    result = Mod(4*i, 4)
++    expected = 0
++    print(f"Mod(4*i, 4) = {result}")
++    print(f"Expected: {expected}")
++    print(f"Match: {result == expected}")
++    print()
++    
++    # Test case that shouldn't change
++    result = Mod(3*i*x, 2*i*y)
++    expected = i*Mod(3*x, 2*y)
++    print(f"Mod(3*i*x, 2*i*y) = {result}")
++    print(f"Expected: {expected}")
++    print(f"Match: {result == expected}")
++    print()
++    
++    # Test with different coefficients
++    result = Mod(5*i, 2)
++    print(f"Mod(5*i, 2) = {result}")
++    print(f"Expected: Mod(i, 2) = {Mod(i, 2)}")
++    print(f"Match: {result == Mod(i, 2)}")
++    print()
++    
++    # Test with non-integer symbol (should not simplify)
++    result = Mod(3*x, 2)
++    print(f"Mod(3*x, 2) = {result}")
++    print(f"Should remain as Mod(3*x, 2): {result == Mod(3*x, 2)}")
++
++if __name__ == "__main__":
++    test_mod_simplification()
+diff --git a/simple_test.py b/simple_test.py
+new file mode 100644
+index 0000000000..4cf00991bd
+--- /dev/null
++++ b/simple_test.py
+@@ -0,0 +1,43 @@
++#!/usr/bin/env python3
++
++from sympy import Symbol, Mod
++from sympy.core.sympify import sympify
++
++def test_main_issue():
++    i = Symbol('i', integer=True)
++    k = Symbol('k', integer=True)
++    
++    print("Testing the main issue:")
++    
++    # Test the main fix
++    result = Mod(3*i, 2)
++    expected = Mod(i, 2)
++    print(f"Mod(3*i, 2) = {result}")
++    print(f"Expected: {expected}")
++    print(f"Match: {result == expected}")
++    print()
++    
++    # Test sympify
++    result = sympify('3*k%2')
++    expected = Mod(k, 2)
++    print(f"sympify('3*k%2') = {result}")
++    print(f"Expected: {expected}")
++    print(f"Match: {str(result) == str(expected)}")
++    print()
++    
++    # Test existing functionality
++    result = Mod(4*i, 4)
++    expected = 0
++    print(f"Mod(4*i, 4) = {result}")
++    print(f"Expected: {expected}")
++    print(f"Match: {result == expected}")
++    print()
++    
++    # Test other coefficients
++    result = Mod(5*i, 2)
++    print(f"Mod(5*i, 2) = {result}")
++    print(f"Expected: Mod(i, 2) = {Mod(i, 2)}")
++    print(f"Match: {result == Mod(i, 2)}")
++
++if __name__ == "__main__":
++    test_main_issue()
+diff --git a/sympy/core/mod.py b/sympy/core/mod.py
+index eae25630cc..b1ff86743b 100644
+--- a/sympy/core/mod.py
++++ b/sympy/core/mod.py
+@@ -123,9 +123,11 @@ def doit(p, q):
+             for arg in p.args:
+                 both_l[isinstance(arg, cls)].append(arg)
+ 
+-            if mod_l and all(inner.args[1] == q for inner in mod_l):
++            was = non_mod_l[:]
++            non_mod_l = [cls(x, q) for x in non_mod_l]
++            changed = was != non_mod_l
++            if changed or mod_l and all(inner.args[1] == q for inner in mod_l):
+                 # finding distributive term
+-                non_mod_l = [cls(x, q) for x in non_mod_l]
+                 mod = []
+                 non_mod = []
+                 for j in non_mod_l:
+diff --git a/test_mod_issue.py b/test_mod_issue.py
+new file mode 100644
+index 0000000000..495f24c886
+--- /dev/null
++++ b/test_mod_issue.py
+@@ -0,0 +1,16 @@
++#!/usr/bin/env python3
++
++from sympy import Symbol, Mod
++from sympy.core.sympify import sympify
++
++# Test the current behavior
++i = Symbol('i', integer=True)
++print("Current behavior:")
++print(f"Mod(3*i, 2) = {Mod(3*i, 2)}")
++print(f"sympify('3*k%2') = {sympify('3*k%2')}")
++
++# Expected behavior according to PR
++k = Symbol('k', integer=True)
++print(f"\nExpected behavior:")
++print(f"Mod(3*i, 2) should simplify to Mod(i, 2)")
++print(f"sympify('3*k%2') should simplify to Mod(k, 2)")
+diff --git a/test_pr_functionality.py b/test_pr_functionality.py
+new file mode 100644
+index 0000000000..a22c22328d
+--- /dev/null
++++ b/test_pr_functionality.py
+@@ -0,0 +1,66 @@
++#!/usr/bin/env python3
++
++from sympy import Symbol, Mod
++from sympy.core.sympify import sympify
++
++def test_pr_specific_functionality():
++    """Test the specific functionality mentioned in the PR description"""
++    
++    # Test the main issue from the PR
++    i = Symbol('i', integer=True)
++    k = Symbol('k', integer=True)
++    
++    print("=== Testing PR-specific functionality ===")
++    
++    # Test case 1: Mod(3*i, 2) should reduce to Mod(i, 2)
++    result = Mod(3*i, 2)
++    expected = Mod(i, 2)
++    print(f"Test 1: Mod(3*i, 2) = {result}")
++    print(f"Expected: {expected}")
++    print(f"PASS: {result == expected}")
++    print()
++    
++    # Test case 2: sympify('3*k%2') should return Mod(k, 2)
++    result = sympify('3*k%2')
++    expected = Mod(k, 2)
++    print(f"Test 2: sympify('3*k%2') = {result}")
++    print(f"Expected: {expected}")
++    print(f"PASS: {str(result) == str(expected)}")
++    print()
++    
++    # Test case 3: Verify the assertion from the PR test
++    try:
++        assert Mod(3*i, 2) == Mod(i, 2)
++        print("Test 3: assert Mod(3*i, 2) == Mod(i, 2) - PASS")
++    except AssertionError:
++        print("Test 3: assert Mod(3*i, 2) == Mod(i, 2) - FAIL")
++    print()
++    
++    # Test case 4: Verify existing functionality still works
++    try:
++        assert Mod(4*i, 4) == 0
++        print("Test 4: assert Mod(4*i, 4) == 0 - PASS")
++    except AssertionError:
++        print("Test 4: assert Mod(4*i, 4) == 0 - FAIL")
++    print()
++    
++    # Test case 5: Test with other odd coefficients
++    result = Mod(5*i, 2)
++    expected = Mod(i, 2)
++    print(f"Test 5: Mod(5*i, 2) = {result}")
++    print(f"Expected: {expected}")
++    print(f"PASS: {result == expected}")
++    print()
++    
++    # Test case 6: Test with even coefficients (should be 0)
++    result = Mod(6*i, 2)
++    expected = 0
++    print(f"Test 6: Mod(6*i, 2) = {result}")
++    print(f"Expected: {expected}")
++    print(f"PASS: {result == expected}")
++    print()
++    
++    print("=== All tests completed ===")
++
++if __name__ == "__main__":
++    test_pr_specific_functionality()

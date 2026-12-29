@@ -1,0 +1,748 @@
+diff --git a/build_test_docs.py b/build_test_docs.py
+new file mode 100644
+index 000000000..849975434
+--- /dev/null
++++ b/build_test_docs.py
+@@ -0,0 +1,130 @@
++"""Test script to build actual documentation and verify @classmethod @property is documented."""
++
++import os
++import tempfile
++import sys
++from pathlib import Path
++import subprocess
++
++# Create a temporary directory for our test
++with tempfile.TemporaryDirectory() as temp_dir:
++    temp_path = Path(temp_dir)
++    
++    # Create the test module
++    test_module_content = '''
++"""Test module with @classmethod @property combinations."""
++
++class BaseClass:
++    """A base class with various method types."""
++    
++    @property
++    def baseclass_property(self):
++        """A regular property."""
++        return "regular property"
++    
++    @classmethod
++    @property
++    def baseclass_class_property(cls):
++        """A class method property (should now be documented)."""
++        return "class property"
++
++class SubClass(BaseClass):
++    """A subclass with various method types."""
++    
++    @classmethod
++    @property
++    def subclass_class_property(cls):
++        """A class method property in subclass (should now be documented)."""
++        return "subclass class property"
++'''
++    
++    # Write the test module
++    with open(temp_path / 'test_module.py', 'w') as f:
++        f.write(test_module_content)
++    
++    # Create a simple Sphinx configuration
++    conf_content = '''
++extensions = ['sphinx.ext.autodoc']
++
++master_doc = 'index'
++html_theme = 'default'
++'''
++    
++    with open(temp_path / 'conf.py', 'w') as f:
++        f.write(conf_content)
++    
++    # Create a simple RST file with proper underline length
++    rst_content = '''\
++Test Documentation
++==================
++
++.. automodule:: test_module
++   :members:
++   :undoc-members:
++   :show-inheritance:
++'''
++    
++    with open(temp_path / 'index.rst', 'w') as f:
++        f.write(rst_content)
++    
++    # Try to build the documentation
++    try:
++        print("Building Sphinx documentation...")
++        result = subprocess.run([
++            sys.executable, '-m', 'sphinx', 
++            '-b', 'html', 
++            '-W',  # Turn warnings into errors
++            str(temp_path), 
++            str(temp_path / '_build')
++        ], capture_output=True, text=True, cwd=temp_path)
++        
++        if result.returncode == 0:
++            print("✓ Documentation built successfully!")
++            
++            # Check if the generated HTML contains our classmethod properties
++            html_file = temp_path / '_build' / 'index.html'
++            if html_file.exists():
++                content = html_file.read_text()
++                
++                print("\nChecking if classmethod properties are documented...")
++                
++                # Check for regular property (should be there)
++                if 'baseclass_property' in content and 'A regular property' in content:
++                    print("✓ Regular property is documented")
++                else:
++                    print("✗ Regular property is NOT documented")
++                
++                # Check for classmethod+property (this is what we fixed)
++                if 'baseclass_class_property' in content and 'A class method property (should now be documented)' in content:
++                    print("✓ Classmethod+property is documented")
++                else:
++                    print("✗ Classmethod+property is NOT documented")
++                
++                if 'subclass_class_property' in content and 'A class method property in subclass (should now be documented)' in content:
++                    print("✓ Subclass classmethod+property is documented")
++                else:
++                    print("✗ Subclass classmethod+property is NOT documented")
++                
++                # Show a snippet of the HTML for debugging
++                print("\nHTML content snippet:")
++                lines = content.split('\n')
++                for i, line in enumerate(lines):
++                    if 'classproperty' in line.lower() or 'class_property' in line:
++                        start = max(0, i-2)
++                        end = min(len(lines), i+3)
++                        for j in range(start, end):
++                            marker = ">>>" if j == i else "   "
++                            print(f"{marker} {lines[j]}")
++                        print()
++            else:
++                print("HTML file not found")
++                
++        else:
++            print("✗ Documentation build failed!")
++            print("STDOUT:", result.stdout)
++            print("STDERR:", result.stderr)
++            
++    except Exception as e:
++        print(f"Error during test: {e}")
++        import traceback
++        traceback.print_exc()
+diff --git a/corrected_get_doc.py b/corrected_get_doc.py
+new file mode 100644
+index 000000000..d94f3c4b4
+--- /dev/null
++++ b/corrected_get_doc.py
+@@ -0,0 +1,27 @@
++    def get_doc(self, ignore: int = None) -> Optional[List[List[str]]]:
++        """Decode and return lines of the docstring(s) for the object."""
++        if ignore is not None:
++            warnings.warn("The 'ignore' argument to autodoc.%s.get_doc() is deprecated."
++                          % self.__class__.__name__,
++                          RemovedInSphinx50Warning, stacklevel=2)
++
++        # Handle classmethod+property case
++        import sphinx.util.inspect as inspect_util
++        if inspect_util.isclassmethod(self.object) and hasattr(self.object, "__func__"):
++            # This is a classmethod that wraps a property
++            wrapped_property = self.object.__func__
++            if isinstance(wrapped_property, property):
++                # Get docstring from the wrapped property
++                docstring = getdoc(wrapped_property, self.get_attr, self.config.autodoc_inherit_docstrings,
++                                  cls=self.parent, name=self.objpath[-1] if self.objpath else None)
++                if docstring:
++                    tab_width = self.directive.state.document.settings.tab_width
++                    return [prepare_docstring(docstring, ignore, tab_width)]
++
++        # Fall back to default behavior for regular properties
++        docstring = getdoc(self.object, self.get_attr, self.config.autodoc_inherit_docstrings,
++                          cls=self.parent, name=self.objpath[-1] if self.objpath else None)
++        if docstring:
++            tab_width = self.directive.state.document.settings.tab_width
++            return [prepare_docstring(docstring, ignore, tab_width)]
++        return []
+diff --git a/debug_documenter_selection.py b/debug_documenter_selection.py
+new file mode 100644
+index 000000000..773745ffb
+--- /dev/null
++++ b/debug_documenter_selection.py
+@@ -0,0 +1,42 @@
++"""Debug script to see which documenter is selected for classmethod+property."""
++
++from sphinx.ext.autodoc import PropertyDocumenter, AttributeDocumenter, ClassDocumenter
++from test_classmethod_property import BaseClass
++import sphinx.util.inspect as inspect
++
++# Create a real ClassDocumenter instance
++class MockClassDocumenter(ClassDocumenter):
++    def __init__(self):
++        pass
++
++parent = MockClassDocumenter()
++obj_from_dict = BaseClass.__dict__.get('baseclass_class_property')
++
++print("Debugging documenter selection for classmethod+property:")
++print(f"Object: {obj_from_dict}")
++print(f"Type: {type(obj_from_dict)}")
++print()
++
++# Check PropertyDocumenter
++can_property = PropertyDocumenter.can_document_member(obj_from_dict, "baseclass_class_property", False, parent)
++print(f"PropertyDocumenter.can_document_member: {can_property}")
++print(f"PropertyDocumenter.priority: {PropertyDocumenter.priority}")
++
++# Check AttributeDocumenter  
++can_attribute = AttributeDocumenter.can_document_member(obj_from_dict, "baseclass_class_property", False, parent)
++print(f"AttributeDocumenter.can_document_member: {can_attribute}")
++print(f"AttributeDocumenter.priority: {AttributeDocumenter.priority}")
++
++print()
++print("If both can document, the one with higher priority will be selected.")
++if can_property and can_attribute:
++    if PropertyDocumenter.priority > AttributeDocumenter.priority:
++        print("✓ PropertyDocumenter should be selected (higher priority)")
++    else:
++        print("✗ AttributeDocumenter will be selected (higher priority)")
++elif can_property:
++    print("✓ PropertyDocumenter will be selected (only one that can document)")
++elif can_attribute:
++    print("✗ AttributeDocumenter will be selected (only one that can document)")
++else:
++    print("✗ No documenter can handle this object")
+diff --git a/fixed_add_directive_header.py b/fixed_add_directive_header.py
+new file mode 100644
+index 000000000..6c8981f36
+--- /dev/null
++++ b/fixed_add_directive_header.py
+@@ -0,0 +1,29 @@
++    def add_directive_header(self, sig: str) -> None:
++        super().add_directive_header(sig)
++        sourcename = self.get_sourcename()
++        
++        # Get the actual property object (handle classmethod+property case)
++        property_obj = self.object
++        import sphinx.util.inspect as inspect_util
++        if inspect_util.isclassmethod(self.object) and hasattr(self.object, '__func__'):
++            # This is a classmethod that wraps a property
++            wrapped_property = self.object.__func__
++            if isinstance(wrapped_property, property):
++                property_obj = wrapped_property
++        
++        if inspect.isabstractmethod(property_obj):
++            self.add_line('   :abstractmethod:', sourcename)
++
++        if safe_getattr(property_obj, 'fget', None) and self.config.autodoc_typehints != 'none':
++            try:
++                signature = inspect.signature(property_obj.fget,
++                                              type_aliases=self.config.autodoc_type_aliases)
++                if signature.return_annotation is not Parameter.empty:
++                    objrepr = stringify_typehint(signature.return_annotation)
++                    self.add_line('   :type: ' + objrepr, sourcename)
++            except TypeError as exc:
++                logger.warning(__("Failed to get a function signature for %s: %s"),
++                               self.fullname, exc)
++                return None
++            except ValueError:
++                return None
+diff --git a/new_get_doc_method.py b/new_get_doc_method.py
+new file mode 100644
+index 000000000..db2470179
+--- /dev/null
++++ b/new_get_doc_method.py
+@@ -0,0 +1,27 @@
++    def get_doc(self, ignore: int = None) -> Optional[List[List[str]]]:
++        """Decode and return lines of the docstring(s) for the object."""
++        if ignore is not None:
++            warnings.warn("The 'ignore' argument to autodoc.%s.get_doc() is deprecated."
++                          % self.__class__.__name__,
++                          RemovedInSphinx50Warning, stacklevel=2)
++
++        # Handle classmethod+property case
++        import sphinx.util.inspect as inspect_util
++        if inspect_util.isclassmethod(self.object) and hasattr(self.object, '__func__'):
++            # This is a classmethod that wraps a property
++            wrapped_property = self.object.__func__
++            if isinstance(wrapped_property, property):
++                # Get docstring from the wrapped property
++                docstring = getdoc(wrapped_property, self.get_attr, self.config.autodoc_inherit_docstrings,
++                                  self.env.app, self.objtype, self.fullname)
++                if docstring:
++                    tab_width = self.directive.state.document.settings.tab_width
++                    return [prepare_docstring(docstring, ignore, tab_width)]
++
++        # Fall back to default behavior for regular properties
++        docstring = getdoc(self.object, self.get_attr, self.config.autodoc_inherit_docstrings,
++                          self.env.app, self.objtype, self.fullname)
++        if docstring:
++            tab_width = self.directive.state.document.settings.tab_width
++            return [prepare_docstring(docstring, ignore, tab_width)]
++        return []
+diff --git a/new_isproperty.py b/new_isproperty.py
+new file mode 100644
+index 000000000..43f176742
+--- /dev/null
++++ b/new_isproperty.py
+@@ -0,0 +1,16 @@
++def isproperty(obj: Any) -> bool:
++    """Check if the object is property."""
++    if sys.version_info >= (3, 8):
++        from functools import cached_property  # cached_property is available since py3.8
++        if isinstance(obj, cached_property):
++            return True
++
++    # Check if it's a direct property
++    if isinstance(obj, property):
++        return True
++
++    # Check if it's a classmethod that wraps a property (for @classmethod @property)
++    if isclassmethod(obj) and hasattr(obj, "__func__") and isinstance(obj.__func__, property):
++        return True
++
++    return False
+diff --git "a/rapped_property = self.object.__func__\\" "b/rapped_property = self.object.__func__\\"
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/setup.py b/setup.py
+index 4a1d5aeed..3faa58e79 100644
+--- a/setup.py
++++ b/setup.py
+@@ -15,22 +15,22 @@ if sys.version_info < (3, 6):
+     sys.exit(1)
+ 
+ install_requires = [
+-    'sphinxcontrib-applehelp',
+-    'sphinxcontrib-devhelp',
++    'sphinxcontrib-applehelp<=1.0.7',
++    'sphinxcontrib-devhelp<=1.0.5',
+     'sphinxcontrib-jsmath',
+-    'sphinxcontrib-htmlhelp>=2.0.0',
+-    'sphinxcontrib-serializinghtml>=1.1.5',
+-    'sphinxcontrib-qthelp',
+-    'Jinja2>=2.3',
++    'sphinxcontrib-htmlhelp>=2.0.0,<=2.0.4',
++    'sphinxcontrib-serializinghtml>=1.1.5,<=1.1.9',
++    'sphinxcontrib-qthelp<=1.0.6',
++    'Jinja2<3.0',
+     'Pygments>=2.0',
+     'docutils>=0.14,<0.18',
+     'snowballstemmer>=1.1',
+     'babel>=1.3',
+-    'alabaster>=0.7,<0.8',
++    'alabaster>=0.7,<0.7.12',
+     'imagesize',
+     'requests>=2.5.0',
+     'setuptools',
+-    'packaging',
++    'packaging', 'markupsafe<=2.0.1',
+ ]
+ 
+ extras_require = {
+diff --git a/simple_test_property.py b/simple_test_property.py
+new file mode 100644
+index 000000000..c660c4ba4
+--- /dev/null
++++ b/simple_test_property.py
+@@ -0,0 +1,36 @@
++"""Simple test to check if PropertyDocumenter can handle classmethod+property."""
++
++from sphinx.ext.autodoc import PropertyDocumenter
++from test_classmethod_property import BaseClass
++import sphinx.util.inspect as inspect
++
++# Get the classmethod+property object
++obj_from_dict = BaseClass.__dict__.get('baseclass_class_property')
++
++print("Testing PropertyDocumenter with classmethod+property:")
++print(f"Object: {obj_from_dict}")
++print(f"Type: {type(obj_from_dict)}")
++print()
++
++# Check if it has fget attribute (like regular properties)
++print("Checking object attributes:")
++print(f"hasattr(obj, 'fget'): {hasattr(obj_from_dict, 'fget')}")
++if hasattr(obj_from_dict, 'fget'):
++    print(f"obj.fget: {obj_from_dict.fget}")
++
++# Check if it has __func__ attribute (like classmethods)
++print(f"hasattr(obj, '__func__'): {hasattr(obj_from_dict, '__func__')}")
++if hasattr(obj_from_dict, '__func__'):
++    func = obj_from_dict.__func__
++    print(f"obj.__func__: {func}")
++    print(f"Type of obj.__func__: {type(func)}")
++    print(f"hasattr(func, 'fget'): {hasattr(func, 'fget')}")
++    if hasattr(func, 'fget'):
++        print(f"func.fget: {func.fget}")
++    print(f"hasattr(func, '__doc__'): {hasattr(func, '__doc__')}")
++    if hasattr(func, '__doc__'):
++        print(f"func.__doc__: {repr(func.__doc__)}")
++
++print()
++print("This shows the structure of classmethod+property objects.")
++print("The PropertyDocumenter needs to access obj.__func__.fget for classmethod+property combinations.")
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index 1cecb1f79..b880c250a 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -2673,12 +2673,22 @@ class PropertyDocumenter(DocstringStripSignatureMixin, ClassLevelDocumenter):  #
+     def add_directive_header(self, sig: str) -> None:
+         super().add_directive_header(sig)
+         sourcename = self.get_sourcename()
+-        if inspect.isabstractmethod(self.object):
++        
++        # Get the actual property object (handle classmethod+property case)
++        property_obj = self.object
++        import sphinx.util.inspect as inspect_util
++        if inspect_util.isclassmethod(self.object) and hasattr(self.object, '__func__'):
++            # This is a classmethod that wraps a property
++            wrapped_property = self.object.__func__
++            if isinstance(wrapped_property, property):
++                property_obj = wrapped_property
++        
++        if inspect.isabstractmethod(property_obj):
+             self.add_line('   :abstractmethod:', sourcename)
+ 
+-        if safe_getattr(self.object, 'fget', None) and self.config.autodoc_typehints != 'none':
++        if safe_getattr(property_obj, 'fget', None) and self.config.autodoc_typehints != 'none':
+             try:
+-                signature = inspect.signature(self.object.fget,
++                signature = inspect.signature(property_obj.fget,
+                                               type_aliases=self.config.autodoc_type_aliases)
+                 if signature.return_annotation is not Parameter.empty:
+                     objrepr = stringify_typehint(signature.return_annotation)
+@@ -2690,6 +2700,33 @@ class PropertyDocumenter(DocstringStripSignatureMixin, ClassLevelDocumenter):  #
+             except ValueError:
+                 return None
+ 
++    def get_doc(self, ignore: int = None) -> Optional[List[List[str]]]:
++        """Decode and return lines of the docstring(s) for the object."""
++        if ignore is not None:
++            warnings.warn("The 'ignore' argument to autodoc.%s.get_doc() is deprecated."
++                          % self.__class__.__name__,
++                          RemovedInSphinx50Warning, stacklevel=2)
++
++        # Handle classmethod+property case
++        import sphinx.util.inspect as inspect_util
++        if inspect_util.isclassmethod(self.object) and hasattr(self.object, "__func__"):
++            # This is a classmethod that wraps a property
++            wrapped_property = self.object.__func__
++            if isinstance(wrapped_property, property):
++                # Get docstring from the wrapped property
++                docstring = getdoc(wrapped_property, self.get_attr, self.config.autodoc_inherit_docstrings,
++                                  cls=self.parent, name=self.objpath[-1] if self.objpath else None)
++                if docstring:
++                    tab_width = self.directive.state.document.settings.tab_width
++                    return [prepare_docstring(docstring, ignore, tab_width)]
++
++        # Fall back to default behavior for regular properties
++        docstring = getdoc(self.object, self.get_attr, self.config.autodoc_inherit_docstrings,
++                          cls=self.parent, name=self.objpath[-1] if self.objpath else None)
++        if docstring:
++            tab_width = self.directive.state.document.settings.tab_width
++            return [prepare_docstring(docstring, ignore, tab_width)]
++        return []
+ 
+ class NewTypeAttributeDocumenter(AttributeDocumenter):
+     """
+diff --git a/sphinx/util/inspect.py b/sphinx/util/inspect.py
+index 23dd9e930..a1097b79e 100644
+--- a/sphinx/util/inspect.py
++++ b/sphinx/util/inspect.py
+@@ -390,7 +390,15 @@ def isproperty(obj: Any) -> bool:
+         if isinstance(obj, cached_property):
+             return True
+ 
+-    return isinstance(obj, property)
++    # Check if it's a direct property
++    if isinstance(obj, property):
++        return True
++
++    # Check if it's a classmethod that wraps a property (for @classmethod @property)
++    if isclassmethod(obj) and hasattr(obj, "__func__") and isinstance(obj.__func__, property):
++        return True
++
++    return False
+ 
+ 
+ def isgenericalias(obj: Any) -> bool:
+diff --git a/test_autodoc_fix.py b/test_autodoc_fix.py
+new file mode 100644
+index 000000000..fb2d9dadb
+--- /dev/null
++++ b/test_autodoc_fix.py
+@@ -0,0 +1,98 @@
++"""Test script to verify the autodoc fix for @classmethod @property documentation."""
++
++import os
++import tempfile
++import sys
++from pathlib import Path
++
++# Create a temporary directory for our test
++with tempfile.TemporaryDirectory() as temp_dir:
++    # Create the test module
++    test_module_content = '''
++"""Test module with @classmethod @property combinations."""
++
++class BaseClass:
++    """A base class with various method types."""
++    
++    @property
++    def baseclass_property(self):
++        """A regular property."""
++        return "regular property"
++    
++    @classmethod
++    @property
++    def baseclass_class_property(cls):
++        """A class method property (should now be documented)."""
++        return "class property"
++
++class SubClass(BaseClass):
++    """A subclass with various method types."""
++    
++    @classmethod
++    @property
++    def subclass_class_property(cls):
++        """A class method property in subclass (should now be documented)."""
++        return "subclass class property"
++'''
++    
++    # Write the test module
++    with open(os.path.join(temp_dir, 'test_module.py'), 'w') as f:
++        f.write(test_module_content)
++    
++    # Create a simple Sphinx configuration
++    conf_content = '''
++extensions = ['sphinx.ext.autodoc']
++
++master_doc = 'index'
++html_theme = 'default'
++'''
++    
++    with open(os.path.join(temp_dir, 'conf.py'), 'w') as f:
++        f.write(conf_content)
++    
++    # Create a simple RST file
++    rst_content = '''
++Test Documentation
++=================
++
++.. automodule:: test_module
++   :members:
++'''
++    
++    with open(os.path.join(temp_dir, 'index.rst'), 'w') as f:
++        f.write(rst_content)
++    
++    # Add the temp directory to Python path
++    sys.path.insert(0, temp_dir)
++    
++    # Now test if our fix works by checking if PropertyDocumenter can document the members
++    try:
++        from sphinx.ext.autodoc import PropertyDocumenter, ClassDocumenter
++        from sphinx.application import Sphinx
++        from test_module import BaseClass, SubClass
++        
++        print("Testing if PropertyDocumenter can now document @classmethod @property...")
++        
++        # Test with the actual objects from the class dict
++        for cls_name, cls in [('BaseClass', BaseClass), ('SubClass', SubClass)]:
++            print(f"\nTesting {cls_name}:")
++            for name in ['baseclass_class_property', 'subclass_class_property']:
++                if name in cls.__dict__:
++                    obj = cls.__dict__[name]
++                    print(f"  {name}:")
++                    print(f"    Type: {type(obj)}")
++                    print(f"    isproperty: {PropertyDocumenter.can_document_member(obj, name, False, ClassDocumenter)}")
++                    
++                    # Check if we can get the docstring
++                    if hasattr(obj, '__func__') and hasattr(obj.__func__, '__doc__'):
++                        print(f"    Docstring: {repr(obj.__func__.__doc__)}")
++        
++        print("\nTest completed successfully!")
++        
++    except Exception as e:
++        print(f"Error during test: {e}")
++        import traceback
++        traceback.print_exc()
++    
++    # Clean up
++    sys.path.remove(temp_dir)
+diff --git a/test_classmethod_property.py b/test_classmethod_property.py
+new file mode 100644
+index 000000000..1a6dcf2f7
+--- /dev/null
++++ b/test_classmethod_property.py
+@@ -0,0 +1,61 @@
++"""Test module to reproduce the classmethod+property documentation issue."""
++
++class BaseClass:
++    """A base class with various method types."""
++    
++    @property
++    def baseclass_property(self):
++        """A regular property."""
++        return "regular property"
++    
++    @classmethod
++    @property
++    def baseclass_class_property(cls):
++        """A class method property (not documented)."""
++        return "class property"
++    
++    @classmethod
++    @property
++    def baseclass_abstract_class_property(cls):
++        """An abstract class method property (not documented)."""
++        return "abstract class property"
++
++class SubClass(BaseClass):
++    """A subclass with various method types."""
++    
++    @property
++    def subclass_property(self):
++        """A regular property in subclass."""
++        return "subclass regular property"
++    
++    @classmethod
++    @property
++    def subclass_class_property(cls):
++        """A class method property in subclass (not documented)."""
++        return "subclass class property"
++    
++    @classmethod
++    @property
++    def subclass_abstract_class_property(cls):
++        """An abstract class method property in subclass (not documented)."""
++        return "subclass abstract class property"
++
++class MetaClass(type):
++    """A metaclass with various method types."""
++    
++    @property
++    def metaclass_property(cls):
++        """A regular property in metaclass."""
++        return "metaclass regular property"
++    
++    @classmethod
++    @property
++    def metaclass_class_property(cls):
++        """A class method property in metaclass (not documented)."""
++        return "metaclass class property"
++    
++    @classmethod
++    @property
++    def metaclass_abstract_class_property(cls):
++        """An abstract class method property in metaclass (not documented)."""
++        return "metaclass abstract class property"
+diff --git a/test_property_documenter.py b/test_property_documenter.py
+new file mode 100644
+index 000000000..63ef7b6aa
+--- /dev/null
++++ b/test_property_documenter.py
+@@ -0,0 +1,86 @@
++"""Test script to see how PropertyDocumenter processes classmethod+property."""
++
++from sphinx.ext.autodoc import PropertyDocumenter, ClassDocumenter
++from test_classmethod_property import BaseClass
++import sphinx.util.inspect as inspect
++
++# Create a mock directive and environment for testing
++class MockDirective:
++    def __init__(self):
++        self.state = MockState()
++        self.genopt = {}
++
++class MockState:
++    def __init__(self):
++        self.document = MockDocument()
++
++class MockDocument:
++    def __init__(self):
++        self.settings = MockSettings()
++
++class MockSettings:
++    def __init__(self):
++        self.tab_width = 8
++
++class MockConfig:
++    def __init__(self):
++        self.autodoc_typehints = 'signature'
++        self.autodoc_type_aliases = {}
++        self.autodoc_inherit_docstrings = True
++
++class MockEnv:
++    def __init__(self):
++        self.app = MockApp()
++        self.config = MockConfig()
++
++class MockApp:
++    def __init__(self):
++        self.registry = MockRegistry()
++
++class MockRegistry:
++    def __init__(self):
++        self.autodoc_attrgettrs = {}
++
++# Create a PropertyDocumenter instance
++parent = ClassDocumenter
++obj_from_dict = BaseClass.__dict__.get('baseclass_class_property')
++
++print("Testing PropertyDocumenter processing of classmethod+property:")
++print(f"Object: {obj_from_dict}")
++print(f"Type: {type(obj_from_dict)}")
++print()
++
++# Create documenter instance
++documenter = PropertyDocumenter(None, "test_module.BaseClass.baseclass_class_property")
++documenter.object = obj_from_dict
++documenter.parent = BaseClass
++documenter.config = MockConfig()
++documenter.env = MockEnv()
++documenter.directive = MockDirective()
++
++# Test the get_doc method
++print("Testing get_doc method:")
++try:
++    docs = documenter.get_doc()
++    print(f"✓ get_doc() returned: {docs}")
++except Exception as e:
++    print(f"✗ get_doc() failed: {e}")
++    import traceback
++    traceback.print_exc()
++
++print()
++
++# Test the add_directive_header method
++print("Testing add_directive_header method:")
++try:
++    # Mock the add_line method
++    lines = []
++    documenter.add_line = lambda line, *args: lines.append(line)
++    documenter.get_sourcename = lambda: "test"
++    
++    documenter.add_directive_header("")
++    print(f"✓ add_directive_header() generated lines: {lines}")
++except Exception as e:
++    print(f"✗ add_directive_header() failed: {e}")
++    import traceback
++    traceback.print_exc()
+diff --git a/tox.ini b/tox.ini
+index a363e187f..3b8bc12d0 100644
+--- a/tox.ini
++++ b/tox.ini
+@@ -27,7 +27,7 @@ setenv =
+     PYTHONWARNINGS = all,ignore::ImportWarning:importlib._bootstrap_external,ignore::DeprecationWarning:site,ignore::DeprecationWarning:distutils,ignore::DeprecationWarning:pip._vendor.packaging.version
+     PYTEST_ADDOPTS = {env:PYTEST_ADDOPTS:} --color yes
+ commands=
+-    python -X dev -m pytest --durations 25 {posargs}
++    python -X dev -m pytest -rA --durations 25 {posargs}
+ 
+ [testenv:flake8]
+ basepython = python3

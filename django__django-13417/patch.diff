@@ -1,0 +1,332 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..5f6870679b
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,73 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count, Sum
++
++# Create a test model
++class Foo(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField(default=0)
++    
++    class Meta:
++        app_label = 'test'
++        ordering = ['name']
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(Foo)
++
++print("=== Comprehensive Test Cases ===")
++
++# Test 1: Regular queryset - should be ordered
++qs1 = Foo.objects.all()
++print(f"1. Regular queryset: ordered={qs1.ordered}, group_by={qs1.query.group_by}")
++
++# Test 2: Annotated queryset - should NOT be ordered
++qs2 = Foo.objects.annotate(Count("pk"))
++print(f"2. Annotated with Count: ordered={qs2.ordered}, group_by={qs2.query.group_by}")
++
++# Test 3: Annotated with explicit order_by - should be ordered
++qs3 = Foo.objects.annotate(Count("pk")).order_by('name')
++print(f"3. Annotated with explicit order_by: ordered={qs3.ordered}, group_by={qs3.query.group_by}")
++
++# Test 4: Regular queryset with explicit order_by - should be ordered
++qs4 = Foo.objects.all().order_by('value')
++print(f"4. Regular with explicit order_by: ordered={qs4.ordered}, group_by={qs4.query.group_by}")
++
++# Test 5: Annotated with multiple aggregates - should NOT be ordered
++qs5 = Foo.objects.annotate(count_pk=Count("pk"), sum_value=Sum("value"))
++print(f"5. Annotated with multiple aggregates: ordered={qs5.ordered}, group_by={qs5.query.group_by}")
++
++# Test 6: Annotated with multiple aggregates and explicit order_by - should be ordered
++qs6 = Foo.objects.annotate(count_pk=Count("pk"), sum_value=Sum("value")).order_by('sum_value')
++print(f"6. Annotated with aggregates and explicit order_by: ordered={qs6.ordered}, group_by={qs6.query.group_by}")
++
++print("\n=== Expected Results ===")
++print("1. True, None")
++print("2. False, not None")
++print("3. True, not None")
++print("4. True, None")
++print("5. False, not None")
++print("6. True, not None")
+diff --git a/django/db/models/query.py b/django/db/models/query.py
+index 85cd8311a7..275c4ea083 100644
+--- a/django/db/models/query.py
++++ b/django/db/models/query.py
+@@ -1225,6 +1225,9 @@ class QuerySet:
+         if self.query.extra_order_by or self.query.order_by:
+             return True
+         elif self.query.default_ordering and self.query.get_meta().ordering:
++            # Check if there is a GROUP BY clause, which can invalidate default ordering
++            if self.query.group_by is not None:
++                return False
+             return True
+         else:
+             return False
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..423abef77e
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,61 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count
++
++# Create a test model
++class Foo(models.Model):
++    name = models.CharField(max_length=100)
++    
++    class Meta:
++        app_label = 'test'
++        ordering = ['name']
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(Foo)
++
++# Test the issue
++print("=== Testing QuerySet.ordered property ===")
++
++# Regular queryset - should be ordered
++qs = Foo.objects.all()
++print(f"Regular queryset:")
++print(f"qs.ordered: {qs.ordered}")
++print(f"qs.query.default_ordering: {qs.query.default_ordering}")
++print(f"SQL: {qs.query}")
++
++print("\n" + "="*50 + "\n")
++
++# Annotated queryset - the issue is that this shows as ordered but SQL has no ORDER BY
++qs2 = Foo.objects.annotate(Count("pk")).all()
++print(f"Annotated queryset:")
++print(f"qs2.ordered: {qs2.ordered}")
++print(f"qs2.query.default_ordering: {qs2.query.default_ordering}")
++print(f"qs2.query.group_by: {qs2.query.group_by}")
++print(f"SQL: {qs2.query}")
++
++print("\n" + "="*50 + "\n")
++print("ISSUE: The annotated queryset shows as ordered but has no ORDER BY in SQL!")
+diff --git a/test_existing_cases.py b/test_existing_cases.py
+new file mode 100644
+index 0000000000..e4c5ac78b1
+--- /dev/null
++++ b/test_existing_cases.py
+@@ -0,0 +1,99 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count
++
++# Create test models similar to the ones in the test suite
++class Note(models.Model):
++    name = models.CharField(max_length=10)
++    
++    class Meta:
++        app_label = 'test'
++
++class Tag(models.Model):
++    name = models.CharField(max_length=10)
++    
++    class Meta:
++        app_label = 'test'
++        ordering = ['name']
++
++class Annotation(models.Model):
++    name = models.CharField(max_length=10)
++    notes = models.ManyToManyField(Note)
++    
++    class Meta:
++        app_label = 'test'
++
++# Create the tables
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(Note)
++    schema_editor.create_model(Tag)
++    schema_editor.create_model(Annotation)
++
++print("=== Testing Existing Test Cases ===")
++
++# Test case 1: No default or explicit ordering
++result1 = Annotation.objects.all().ordered
++expected1 = False
++print(f"1. No default ordering: {result1} (expected: {expected1}) - {'PASS' if result1 == expected1 else 'FAIL'}")
++
++# Test case 2: Cleared default ordering
++result2a = Tag.objects.all().ordered
++expected2a = True
++result2b = Tag.objects.all().order_by().ordered
++expected2b = False
++print(f"2a. With default ordering: {result2a} (expected: {expected2a}) - {'PASS' if result2a == expected2a else 'FAIL'}")
++print(f"2b. Cleared ordering: {result2b} (expected: {expected2b}) - {'PASS' if result2b == expected2b else 'FAIL'}")
++
++# Test case 3: Explicit ordering
++result3 = Annotation.objects.all().order_by('id').ordered
++expected3 = True
++print(f"3. Explicit ordering: {result3} (expected: {expected3}) - {'PASS' if result3 == expected3 else 'FAIL'}")
++
++# Test case 4: Empty queryset
++result4 = Annotation.objects.none().ordered
++expected4 = True
++print(f"4. Empty queryset: {result4} (expected: {expected4}) - {'PASS' if result4 == expected4 else 'FAIL'}")
++
++# Test case 5: Order by extra
++result5 = Annotation.objects.all().extra(order_by=['id']).ordered
++expected5 = True
++print(f"5. Extra order by: {result5} (expected: {expected5}) - {'PASS' if result5 == expected5 else 'FAIL'}")
++
++# Test case 6: Annotated ordering (this is the key test)
++result6a = Annotation.objects.annotate(num_notes=Count('notes')).ordered
++expected6a = False
++result6b = Annotation.objects.annotate(num_notes=Count('notes')).order_by('num_notes').ordered
++expected6b = True
++print(f"6a. Annotated (no explicit order): {result6a} (expected: {expected6a}) - {'PASS' if result6a == expected6a else 'FAIL'}")
++print(f"6b. Annotated with explicit order: {result6b} (expected: {expected6b}) - {'PASS' if result6b == expected6b else 'FAIL'}")
++
++# Additional test: Model with default ordering + annotate (the original issue)
++result7a = Tag.objects.annotate(num_notes=Count('id')).ordered
++expected7a = False  # This should be False due to GROUP BY
++result7b = Tag.objects.annotate(num_notes=Count('id')).order_by('name').ordered
++expected7b = True  # This should be True due to explicit ordering
++print(f"7a. Model with default ordering + annotate: {result7a} (expected: {expected7a}) - {'PASS' if result7a == expected7a else 'FAIL'}")
++print(f"7b. Model with default ordering + annotate + explicit order: {result7b} (expected: {expected7b}) - {'PASS' if result7b == expected7b else 'FAIL'}")
+diff --git a/test_pr_example.py b/test_pr_example.py
+new file mode 100644
+index 0000000000..7c8c91d893
+--- /dev/null
++++ b/test_pr_example.py
+@@ -0,0 +1,61 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count
++import uuid
++
++# Create the exact model from the PR description
++class Foo(models.Model):
++    uuid = models.UUIDField(default=uuid.uuid4)
++    name = models.CharField(max_length=100)
++    
++    class Meta:
++        app_label = 'test'
++        ordering = ['name']
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(Foo)
++
++print("=== Testing PR Example ===")
++
++# Exact code from the PR description
++qs = Foo.objects.all()
++print(f"qs.ordered # => {qs.ordered}")
++print(f"qs.query.default_ordering # => {qs.query.default_ordering}")
++
++print("\n############################################\n")
++
++qs2 = Foo.objects.annotate(Count("pk")).all()
++print(f"qs2.ordered # => {qs2.ordered}")
++print(f"qs2.query.default_ordering # => {qs2.query.default_ordering}")
++
++print("\n=== SQL Queries ===")
++print(f"qs SQL: {qs.query}")
++print(f"qs2 SQL: {qs2.query}")
++
++print("\n=== Verification ===")
++print(f"PR Issue: qs2.ordered should be False when using annotate() with GROUP BY")
++print(f"Result: {'FIXED' if not qs2.ordered else 'NOT FIXED'}")

@@ -1,0 +1,507 @@
+diff --git a/demo_usage.py b/demo_usage.py
+new file mode 100644
+index 000000000..8a161efa3
+--- /dev/null
++++ b/demo_usage.py
+@@ -0,0 +1,88 @@
++"""
++Demonstration of the new :private-members: functionality.
++This shows how users can now specify specific private members to document.
++"""
++
++# Example Python module
++example_module = '''
++"""Example module demonstrating the new private-members feature."""
++
++def public_function():
++    """This is a public function that will always be documented."""
++    return "public"
++
++def _private_utility():
++    """Private utility function - only document if specifically requested."""
++    return "utility"
++
++def _private_helper():
++    """Private helper function - only document if specifically requested.""" 
++    return "helper"
++
++def _private_internal():
++    """Internal private function - typically not documented."""
++    return "internal"
++
++class ExampleClass:
++    """Example class demonstrating private member documentation."""
++    
++    def public_method(self):
++        """Public method that will always be documented."""
++        return "public"
++    
++    def _private_method1(self):
++        """Private method 1 - document when specifically requested."""
++        return "private1"
++    
++    def _private_method2(self):
++        """Private method 2 - document when specifically requested."""
++        return "private2"
++    
++    def _private_internal(self):
++        """Internal private method - typically not documented."""
++        return "internal"
++'''
++
++# Example RST documentation showing the new syntax
++example_rst = '''
++=================
++Example Documentation
++=================
++
++.. automodule:: example_module
++   :members:
++   :private-members: _private_utility,_private_helper
++
++.. autoclass:: example_module.ExampleClass
++   :members:
++   :private-members: _private_method1,_private_method2
++'''
++
++print("=== BEFORE (Old behavior) ===")
++print("With :private-members: (no arguments)")
++print("→ ALL private members would be documented:")
++print("  - _private_utility")
++print("  - _private_helper") 
++print("  - _private_internal")
++print("  - _private_method1")
++print("  - _private_method2")
++print("  - _private_internal")
++
++print("\n=== AFTER (New behavior) ===")
++print("With :private-members: _private_utility,_private_helper")
++print("→ ONLY specified private members are documented:")
++print("  - _private_utility ✓")
++print("  - _private_helper ✓")
++print("  - _private_internal ✗ (not specified)")
++
++print("\nWith :private-members: _private_method1,_private_method2")
++print("→ ONLY specified private methods are documented:")
++print("  - _private_method1 ✓")
++print("  - _private_method2 ✓")
++print("  - _private_internal ✗ (not specified)")
++
++print("\n=== BENEFITS ===")
++print("✓ More selective documentation")
++print("✓ Better control over what gets exposed")
++print("✓ Consistent with how :members: option works")
++print("✓ Backward compatible (still supports :private-members: without args)")
+diff --git a/fix_autodoc.py b/fix_autodoc.py
+new file mode 100644
+index 000000000..65d943d07
+--- /dev/null
++++ b/fix_autodoc.py
+@@ -0,0 +1,47 @@
++import re
++
++# Read the file
++with open('sphinx/ext/autodoc/__init__.py', 'r') as f:
++    content = f.read()
++
++# Change the option definitions
++content = content.replace(
++    "'private-members': bool_option,",
++    "'private-members': members_option,"
++)
++
++# Now fix the filtering logic
++# First occurrence - around line 652
++old_pattern1 = r"""                if want_all and isprivate:
++                    # ignore members whose name starts with _ by default
++                    keep = self\.options\.private_members"""
++
++new_pattern1 = """                if want_all and isprivate:
++                    # ignore members whose name starts with _ by default
++                    if self.options.private_members is ALL:
++                        keep = True
++                    else:
++                        keep = membername in self.options.private_members"""
++
++content = re.sub(old_pattern1, new_pattern1, content)
++
++# Second occurrence - around line 656
++old_pattern2 = r"""            elif want_all and isprivate:
++                # ignore members whose name starts with _ by default
++                keep = self\.options\.private_members and \\
++                    \(has_doc or self\.options\.undoc_members\)"""
++
++new_pattern2 = """            elif want_all and isprivate:
++                # ignore members whose name starts with _ by default
++                if self.options.private_members is ALL:
++                    keep = has_doc or self.options.undoc_members
++                else:
++                    keep = membername in self.options.private_members and (has_doc or self.options.undoc_members)"""
++
++content = re.sub(old_pattern2, new_pattern2, content)
++
++# Write the file back
++with open('sphinx/ext/autodoc/__init__.py', 'w') as f:
++    f.write(content)
++
++print("Changes applied successfully")
+diff --git a/setup.py b/setup.py
+index a404f1fa5..2c6848797 100644
+--- a/setup.py
++++ b/setup.py
+@@ -15,22 +15,22 @@ if sys.version_info < (3, 5):
+     sys.exit(1)
+ 
+ install_requires = [
+-    'sphinxcontrib-applehelp',
+-    'sphinxcontrib-devhelp',
++    'sphinxcontrib-applehelp<=1.0.7',
++    'sphinxcontrib-devhelp<=1.0.5',
+     'sphinxcontrib-jsmath',
+-    'sphinxcontrib-htmlhelp',
+-    'sphinxcontrib-serializinghtml',
+-    'sphinxcontrib-qthelp',
+-    'Jinja2>=2.3',
++    'sphinxcontrib-htmlhelp<=2.0.4',
++    'sphinxcontrib-serializinghtml<=1.1.9',
++    'sphinxcontrib-qthelp<=1.0.6',
++    'Jinja2<3.0',
+     'Pygments>=2.0',
+     'docutils>=0.12',
+     'snowballstemmer>=1.1',
+     'babel>=1.3',
+-    'alabaster>=0.7,<0.8',
++    'alabaster>=0.7,<0.7.12',
+     'imagesize',
+     'requests>=2.5.0',
+     'setuptools',
+-    'packaging',
++    'packaging', 'markupsafe<=2.0.1',
+ ]
+ 
+ extras_require = {
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index 8c3509c3b..e87753799 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -649,15 +649,20 @@ class Documenter:
+             elif (namespace, membername) in attr_docs:
+                 if want_all and isprivate:
+                     # ignore members whose name starts with _ by default
+-                    keep = self.options.private_members
++                    if self.options.private_members is ALL:
++                        keep = True
++                    else:
++                        keep = membername in self.options.private_members
+                 else:
+                     # keep documented attributes
+                     keep = True
+                 isattr = True
+             elif want_all and isprivate:
+                 # ignore members whose name starts with _ by default
+-                keep = self.options.private_members and \
+-                    (has_doc or self.options.undoc_members)
++                if self.options.private_members is ALL:
++                    keep = has_doc or self.options.undoc_members
++                else:
++                    keep = membername in self.options.private_members and (has_doc or self.options.undoc_members)
+             else:
+                 if self.options.members is ALL and is_filtered_inherited_member(membername):
+                     keep = False
+@@ -859,7 +864,7 @@ class ModuleDocumenter(Documenter):
+         'show-inheritance': bool_option, 'synopsis': identity,
+         'platform': identity, 'deprecated': bool_option,
+         'member-order': member_order_option, 'exclude-members': members_set_option,
+-        'private-members': bool_option, 'special-members': members_option,
++        'private-members': members_option, 'special-members': members_option,
+         'imported-members': bool_option, 'ignore-module-all': bool_option
+     }  # type: Dict[str, Callable]
+ 
+@@ -1279,7 +1284,7 @@ class ClassDocumenter(DocstringSignatureMixin, ModuleLevelDocumenter):  # type:
+         'noindex': bool_option, 'inherited-members': inherited_members_option,
+         'show-inheritance': bool_option, 'member-order': member_order_option,
+         'exclude-members': members_set_option,
+-        'private-members': bool_option, 'special-members': members_option,
++        'private-members': members_option, 'special-members': members_option,
+     }  # type: Dict[str, Callable]
+ 
+     _signature_class = None  # type: Any
+diff --git a/test_filtering_logic.py b/test_filtering_logic.py
+new file mode 100644
+index 000000000..bf443053f
+--- /dev/null
++++ b/test_filtering_logic.py
+@@ -0,0 +1,126 @@
++"""
++Test script to verify the filtering logic for private-members.
++"""
++
++import sys
++import os
++
++# Add the current directory to the path so we can import sphinx
++sys.path.insert(0, '.')
++
++def test_private_members_filtering():
++    """Test the private members filtering logic."""
++    
++    try:
++        from sphinx.ext.autodoc import ALL, members_option
++        
++        # Mock options object to simulate autodoc options
++        class MockOptions:
++            def __init__(self, private_members_value):
++                self.private_members = private_members_value
++                self.undoc_members = False
++        
++        # Test case 1: private_members is ALL (should include all private members)
++        options_all = MockOptions(ALL)
++        
++        # Test case 2: private_members is a specific list
++        options_specific = MockOptions(['_private1', '_private2'])
++        
++        # Test case 3: private_members is an empty list (should include no private members)
++        options_none = MockOptions([])
++        
++        # Simulate the filtering logic from filter_members method
++        def simulate_filtering(membername, isprivate, has_doc, options):
++            """Simulate the filtering logic for private members."""
++            if isprivate:
++                if options.private_members is ALL:
++                    return has_doc or options.undoc_members
++                else:
++                    return membername in options.private_members and (has_doc or options.undoc_members)
++            return True  # Non-private members are always kept
++        
++        # Test scenarios
++        test_cases = [
++            # (membername, isprivate, has_doc, options, expected_result, description)
++            ('public_func', False, True, options_all, True, "Public function with ALL option"),
++            ('_private1', True, True, options_all, True, "Private function with doc and ALL option"),
++            ('_private2', True, False, options_all, False, "Private function without doc and ALL option"),
++            ('_private1', True, True, options_specific, True, "Specific private function in list with doc"),
++            ('_private2', True, True, options_specific, True, "Specific private function in list with doc"),
++            ('_private3', True, True, options_specific, False, "Private function not in list"),
++            ('_private1', True, True, options_none, False, "Private function with empty list option"),
++            ('public_func', False, True, options_none, True, "Public function with empty list option"),
++        ]
++        
++        all_passed = True
++        for membername, isprivate, has_doc, options, expected, description in test_cases:
++            result = simulate_filtering(membername, isprivate, has_doc, options)
++            if result == expected:
++                print(f"✓ {description}")
++            else:
++                print(f"✗ {description} - Expected {expected}, got {result}")
++                all_passed = False
++        
++        if all_passed:
++            print("\n✓ All filtering logic tests passed!")
++        else:
++            print("\n✗ Some filtering logic tests failed!")
++            
++        return all_passed
++        
++    except Exception as e:
++        print(f"✗ Test failed with exception: {e}")
++        import traceback
++        traceback.print_exc()
++        return False
++
++def test_members_option_function():
++    """Test the members_option function directly."""
++    
++    try:
++        from sphinx.ext.autodoc import members_option, ALL
++        
++        # Test cases for members_option
++        test_cases = [
++            # (input, expected_output, description)
++            (None, ALL, "None input should return ALL"),
++            (True, ALL, "True input should return ALL"),
++            ('_private1,_private2', ['_private1', '_private2'], "Comma-separated string should return list"),
++            ('_private1, _private2 , ', ['_private1', '_private2'], "Should handle whitespace"),
++            ('_private1', ['_private1'], "Single member should return single-item list"),
++            ('', [], "Empty string should return empty list"),
++        ]
++        
++        all_passed = True
++        for input_val, expected, description in test_cases:
++            result = members_option(input_val)
++            if result == expected:
++                print(f"✓ {description}")
++            else:
++                print(f"✗ {description} - Expected {expected}, got {result}")
++                all_passed = False
++        
++        if all_passed:
++            print("\n✓ All members_option function tests passed!")
++        else:
++            print("\n✗ Some members_option function tests failed!")
++            
++        return all_passed
++        
++    except Exception as e:
++        print(f"✗ Test failed with exception: {e}")
++        import traceback
++        traceback.print_exc()
++        return False
++
++if __name__ == '__main__':
++    print("Testing private members filtering logic...")
++    filtering_passed = test_private_members_filtering()
++    
++    print("\nTesting members_option function...")
++    members_option_passed = test_members_option_function()
++    
++    if filtering_passed and members_option_passed:
++        print("\n🎉 All tests passed! The implementation works correctly.")
++    else:
++        print("\n❌ Some tests failed. Please check the implementation.")
+diff --git a/test_private_members.py b/test_private_members.py
+new file mode 100644
+index 000000000..f6c5243c2
+--- /dev/null
++++ b/test_private_members.py
+@@ -0,0 +1,128 @@
++"""
++Test script to verify the new private-members functionality.
++"""
++
++import tempfile
++import os
++import sys
++import subprocess
++
++# Create a test Python module with private members
++test_module_content = '''
++"""Test module with private members."""
++
++def public_function():
++    """A public function."""
++    return "public"
++
++def _private_function1():
++    """First private function."""
++    return "private1"
++
++def _private_function2():
++    """Second private function."""
++    return "private2"
++
++def _private_function3():
++    """Third private function (undocumented)."""
++    return "private3"
++
++class PublicClass:
++    """A public class."""
++    
++    def public_method(self):
++        """A public method."""
++        return "public_method"
++    
++    def _private_method1(self):
++        """First private method."""
++        return "private_method1"
++    
++    def _private_method2(self):
++        """Second private method."""
++        return "private_method2"
++    
++    def _private_method3(self):
++        """Third private method (undocumented)."""
++        return "private_method3"
++'''
++
++# Create a test RST file to demonstrate the new functionality
++test_rst_content = '''
++Test Documentation
++=================
++
++.. automodule:: test_module
++   :members:
++   :private-members: _private_function1,_private_function2
++
++.. autoclass:: test_module.PublicClass
++   :members:
++   :private-members: _private_method1,_private_method2
++'''
++
++def test_private_members():
++    """Test the new private-members functionality."""
++    
++    # Create temporary directory
++    with tempfile.TemporaryDirectory() as temp_dir:
++        # Write test module
++        test_module_path = os.path.join(temp_dir, 'test_module.py')
++        with open(test_module_path, 'w') as f:
++            f.write(test_module_content)
++        
++        # Write test RST file
++        test_rst_path = os.path.join(temp_dir, 'test.rst')
++        with open(test_rst_path, 'w') as f:
++            f.write(test_rst_content)
++        
++        # Add temp directory to Python path
++        sys.path.insert(0, temp_dir)
++        
++        try:
++            # Import the test module to verify it works
++            import test_module
++            
++            # Test that we can access the private members
++            assert hasattr(test_module, '_private_function1')
++            assert hasattr(test_module, '_private_function2')
++            assert hasattr(test_module, '_private_function3')
++            
++            # Test that we can access the class and its methods
++            assert hasattr(test_module.PublicClass, '_private_method1')
++            assert hasattr(test_module.PublicClass, '_private_method2')
++            assert hasattr(test_module.PublicClass, '_private_method3')
++            
++            print("✓ Test module created successfully")
++            print("✓ All private members are accessible")
++            
++            # Now test the autodoc functionality by trying to parse the options
++            from sphinx.ext.autodoc import members_option
++            
++            # Test the members_option function with specific private members
++            result = members_option('_private_function1,_private_function2')
++            expected = ['_private_function1', '_private_function2']
++            assert result == expected, f"Expected {expected}, got {result}"
++            
++            # Test with ALL (None or True)
++            result_all_true = members_option(True)
++            from sphinx.ext.autodoc import ALL
++            assert result_all_true is ALL
++            
++            result_all_none = members_option(None)
++            assert result_all_none is ALL
++            
++            print("✓ members_option function works correctly with specific private members")
++            print("✓ All tests passed!")
++            
++        except Exception as e:
++            print(f"✗ Test failed: {e}")
++            import traceback
++            traceback.print_exc()
++        finally:
++            # Remove temp directory from Python path
++            if temp_dir in sys.path:
++                sys.path.remove(temp_dir)
++
++if __name__ == '__main__':
++    test_private_members()
+diff --git a/tox.ini b/tox.ini
+index bddd822a6..34baee205 100644
+--- a/tox.ini
++++ b/tox.ini
+@@ -27,7 +27,7 @@ extras =
+ setenv =
+     PYTHONWARNINGS = all,ignore::ImportWarning:importlib._bootstrap_external,ignore::DeprecationWarning:site,ignore::DeprecationWarning:distutils
+ commands=
+-    pytest --durations 25 {posargs}
++    pytest -rA --durations 25 {posargs}
+ 
+ [testenv:flake8]
+ basepython = python3

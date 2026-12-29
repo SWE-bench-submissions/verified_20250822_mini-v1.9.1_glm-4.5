@@ -1,0 +1,97 @@
+diff --git a/django/db/backends/postgresql/client.py b/django/db/backends/postgresql/client.py
+index 4c9bd63546..3b5ddafaca 100644
+--- a/django/db/backends/postgresql/client.py
++++ b/django/db/backends/postgresql/client.py
+@@ -32,9 +32,9 @@ class DatabaseClient(BaseDatabaseClient):
+             args += ["-h", host]
+         if port:
+             args += ["-p", str(port)]
++        args.extend(parameters)
+         if dbname:
+             args += [dbname]
+-        args.extend(parameters)
+ 
+         env = {}
+         if passwd:
+diff --git a/test_dbshell_issue.py b/test_dbshell_issue.py
+new file mode 100644
+index 0000000000..0b066c2105
+--- /dev/null
++++ b/test_dbshell_issue.py
+@@ -0,0 +1,26 @@
++#!/usr/bin/env python3
++
++import sys
++import os
++sys.path.insert(0, '.')
++
++# Mock the settings to simulate the issue
++from django.db.backends.postgresql.client import DatabaseClient
++
++settings_dict = {
++    'NAME': 'test_database',
++    'USER': 'test_user',
++    'HOST': 'localhost',
++    'PORT': '5432',
++    'OPTIONS': {}
++}
++
++parameters = ['-c', 'select * from some_table;']
++
++# Test current implementation
++args, env = DatabaseClient.settings_to_cmd_args_env(settings_dict, parameters)
++print("Current args order:", args)
++
++# The issue: dbname comes before parameters, but psql expects parameters before dbname
++# Expected: psql -U test_user -h localhost -p 5432 -c "select * from some_table;" test_database
++# Current: psql -U test_user -h localhost -p 5432 test_database -c "select * from some_table;"
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..4cee1b69c0
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,44 @@
++#!/usr/bin/env python3
++
++import sys
++sys.path.insert(0, '.')
++
++from django.db.backends.postgresql.client import DatabaseClient
++
++# Test case 1: No parameters
++settings_dict = {
++    'NAME': 'test_database',
++    'USER': 'test_user',
++    'HOST': 'localhost',
++    'PORT': '5432',
++    'OPTIONS': {}
++}
++parameters = []
++args, env = DatabaseClient.settings_to_cmd_args_env(settings_dict, parameters)
++print("Test 1 - No parameters:", args)
++
++# Test case 2: Multiple parameters
++parameters = ['-c', 'select * from table1;', '-c', 'select count(*) from table2;']
++args, env = DatabaseClient.settings_to_cmd_args_env(settings_dict, parameters)
++print("Test 2 - Multiple parameters:", args)
++
++# Test case 3: No database name (should default to 'postgres')
++settings_dict_no_db = {
++    'NAME': '',
++    'USER': 'test_user',
++    'HOST': 'localhost',
++    'PORT': '5432',
++    'OPTIONS': {}
++}
++parameters = ['-c', 'select version();']
++args, env = DatabaseClient.settings_to_cmd_args_env(settings_dict_no_db, parameters)
++print("Test 3 - No database name:", args)
++
++# Test case 4: Minimal settings
++settings_dict_minimal = {
++    'NAME': 'test_db',
++    'OPTIONS': {}
++}
++parameters = ['-l']
++args, env = DatabaseClient.settings_to_cmd_args_env(settings_dict_minimal, parameters)
++print("Test 4 - Minimal settings:", args)

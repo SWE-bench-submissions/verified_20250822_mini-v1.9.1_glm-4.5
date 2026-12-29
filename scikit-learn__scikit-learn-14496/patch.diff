@@ -1,0 +1,111 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 000000000..65e51ca1d
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,14 @@
++import numpy as np
++from sklearn.cluster import OPTICS
++
++# Create some sample data
++np.random.seed(42)
++data = np.random.rand(100, 5)
++
++print("Testing OPTICS with float min_samples...")
++try:
++    clust = OPTICS(metric='minkowski', n_jobs=-1, min_samples=0.1)
++    clust.fit(data)
++    print("SUCCESS: No error occurred")
++except Exception as e:
++    print(f"ERROR: {type(e).__name__}: {e}")
+diff --git a/simple_test.py b/simple_test.py
+new file mode 100644
+index 000000000..2a6adb107
+--- /dev/null
++++ b/simple_test.py
+@@ -0,0 +1,28 @@
++import numpy as np
++from sklearn.cluster import OPTICS
++
++# Create smaller sample data for faster testing
++np.random.seed(42)
++data = np.random.rand(50, 3)
++
++print("Testing OPTICS fix for float min_samples...")
++
++# Test the original failing case
++try:
++    print("Testing min_samples=0.1 (original failing case)")
++    clust = OPTICS(metric='minkowski', min_samples=0.1)
++    clust.fit(data)
++    print("  SUCCESS: Original issue is fixed!")
++except Exception as e:
++    print(f"  ERROR: {type(e).__name__}: {e}")
++
++# Test integer case to ensure backward compatibility
++try:
++    print("Testing min_samples=5 (integer case)")
++    clust = OPTICS(metric='minkowski', min_samples=5)
++    clust.fit(data)
++    print("  SUCCESS: Integer case still works!")
++except Exception as e:
++    print(f"  ERROR: {type(e).__name__}: {e}")
++
++print("Test completed!")
+diff --git a/sklearn/cluster/optics_.py b/sklearn/cluster/optics_.py
+index 4f7eb11ab..506530a8e 100755
+--- a/sklearn/cluster/optics_.py
++++ b/sklearn/cluster/optics_.py
+@@ -437,7 +437,7 @@ if metric=’precomputed’.
+     n_samples = X.shape[0]
+     _validate_size(min_samples, n_samples, 'min_samples')
+     if min_samples <= 1:
+-        min_samples = max(2, min_samples * n_samples)
++        min_samples = int(round(max(2, min_samples * n_samples)))
+ 
+     # Start all points as 'unprocessed' ##
+     reachability_ = np.empty(n_samples)
+@@ -619,7 +619,7 @@ def cluster_optics_xi(reachability, predecessor, ordering, min_samples,
+     n_samples = len(reachability)
+     _validate_size(min_samples, n_samples, 'min_samples')
+     if min_samples <= 1:
+-        min_samples = max(2, min_samples * n_samples)
++        min_samples = int(round(max(2, min_samples * n_samples)))
+     if min_cluster_size is None:
+         min_cluster_size = min_samples
+     _validate_size(min_cluster_size, n_samples, 'min_cluster_size')
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 000000000..33b1a7787
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,29 @@
++import numpy as np
++from sklearn.cluster import OPTICS
++
++# Create some sample data
++np.random.seed(42)
++data = np.random.rand(100, 5)
++
++print("Testing OPTICS with various min_samples values...")
++
++test_cases = [
++    0.1,    # Original failing case
++    0.01,   # Very small float
++    0.5,    # Medium float
++    0.99,   # Float close to 1
++    1.0,    # Boundary case
++    2,      # Integer case (should still work)
++    10,     # Larger integer
++]
++
++for min_samples_val in test_cases:
++    try:
++        print(f"Testing min_samples={min_samples_val} (type: {type(min_samples_val).__name__})")
++        clust = OPTICS(metric='minkowski', n_jobs=-1, min_samples=min_samples_val)
++        clust.fit(data)
++        print(f"  SUCCESS")
++    except Exception as e:
++        print(f"  ERROR: {type(e).__name__}: {e}")
++
++print("\nAll tests completed!")

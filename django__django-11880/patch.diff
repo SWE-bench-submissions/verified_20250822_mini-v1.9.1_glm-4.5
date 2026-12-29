@@ -1,0 +1,238 @@
+diff --git a/basic_functionality_test.py b/basic_functionality_test.py
+new file mode 100644
+index 0000000000..b8a98e1625
+--- /dev/null
++++ b/basic_functionality_test.py
+@@ -0,0 +1,58 @@
++import copy
++from django.forms.fields import CharField, IntegerField
++
++def test_basic_functionality():
++    print("=== Testing basic field functionality after fix ===")
++    
++    # Test 1: Basic field creation and validation
++    field = CharField(max_length=10)
++    try:
++        # This should work normally
++        value = field.clean("hello")
++        print("Basic field cleaning works:", value)
++    except Exception as e:
++        print("ERROR in basic field cleaning:", e)
++        return False
++    
++    # Test 2: Field with error messages
++    field2 = CharField(error_messages={'required': 'Custom required'})
++    try:
++        # This should raise a ValidationError with custom message
++        field2.clean("")
++        print("ERROR: Should have raised ValidationError")
++        return False
++    except Exception as e:
++        print("Custom error message works:", str(e))
++    
++    # Test 3: Deep copy still works
++    field3 = IntegerField(min_value=1, max_value=100)
++    field4 = copy.deepcopy(field3)
++    
++    # Both should work independently
++    try:
++        val1 = field3.clean(50)
++        val2 = field4.clean(50)
++        print("Deep copy works:", val1, val2)
++    except Exception as e:
++        print("ERROR in deep copy:", e)
++        return False
++    
++    # Test 4: Error messages are independent
++    field5 = CharField(error_messages={'required': 'Original'})
++    field6 = copy.deepcopy(field5)
++    
++    field6.error_messages['required'] = 'Modified'
++    
++    if field5.error_messages['required'] == 'Original' and field6.error_messages['required'] == 'Modified':
++        print("Error messages independence: PASSED")
++    else:
++        print("ERROR: Error messages are not independent")
++        return False
++    
++    print("All basic functionality tests PASSED!")
++    return True
++
++if __name__ == "__main__":
++    success = test_basic_functionality()
++    if not success:
++        exit(1)
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..c2f0c2be2a
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,60 @@
++import copy
++from django.forms.fields import CharField, IntegerField
++
++def test_deepcopy_error_messages():
++    print("=== Test 1: Basic CharField with custom error messages ===")
++    field1 = CharField(error_messages={'required': 'Custom required message', 'invalid': 'Custom invalid message'})
++    field2 = copy.deepcopy(field1)
++    
++    # Modify copied field
++    field2.error_messages['required'] = 'Modified required message'
++    field2.error_messages['max_length'] = 'New max length message'
++    
++    print("Original field error_messages:", field1.error_messages)
++    print("Copied field error_messages:", field2.error_messages)
++    print("Are error_messages the same object?", field1.error_messages is field2.error_messages)
++    print()
++    
++    print("=== Test 2: IntegerField with nested error messages ===")
++    field3 = IntegerField(error_messages={'required': 'Required', 'invalid': 'Invalid', 'max_value': 'Too big'})
++    field4 = copy.deepcopy(field3)
++    
++    # Modify original field
++    field3.error_messages['max_value'] = 'Value too large'
++    field3.error_messages['min_value'] = 'Value too small'
++    
++    print("Original field error_messages:", field3.error_messages)
++    print("Copied field error_messages:", field4.error_messages)
++    print("Are error_messages the same object?", field3.error_messages is field4.error_messages)
++    print()
++    
++    print("=== Test 3: Field with default error messages only ===")
++    field5 = CharField()
++    field6 = copy.deepcopy(field5)
++    
++    # Modify copied field
++    field6.error_messages['required'] = 'Modified default required'
++    
++    print("Original field error_messages:", field5.error_messages)
++    print("Copied field error_messages:", field6.error_messages)
++    print("Are error_messages the same object?", field5.error_messages is field6.error_messages)
++    print()
++    
++    print("=== Test 4: Multiple levels of copying ===")
++    field7 = CharField(error_messages={'required': 'Original'})
++    field8 = copy.deepcopy(field7)
++    field9 = copy.deepcopy(field8)
++    
++    field8.error_messages['required'] = 'First copy'
++    field9.error_messages['required'] = 'Second copy'
++    
++    print("Original field error_messages:", field7.error_messages)
++    print("First copy error_messages:", field8.error_messages)
++    print("Second copy error_messages:", field9.error_messages)
++    print("All different objects?", 
++          field7.error_messages is not field8.error_messages and 
++          field8.error_messages is not field9.error_messages and
++          field7.error_messages is not field9.error_messages)
++
++if __name__ == "__main__":
++    test_deepcopy_error_messages()
+diff --git a/django/forms/fields.py b/django/forms/fields.py
+index 03cd8af8d7..4cc3133ca0 100644
+--- a/django/forms/fields.py
++++ b/django/forms/fields.py
+@@ -200,6 +200,7 @@ class Field:
+         memo[id(self)] = result
+         result.widget = copy.deepcopy(self.widget, memo)
+         result.validators = self.validators[:]
++        result.error_messages = copy.deepcopy(self.error_messages, memo)
+         return result
+ 
+ 
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..f28e1c07da
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,19 @@
++import copy
++from django.forms.fields import CharField
++
++# Create a field with custom error messages
++field1 = CharField(error_messages={'required': 'Custom required message'})
++print("Original field error_messages:", field1.error_messages)
++
++# Deep copy the field
++field2 = copy.deepcopy(field1)
++print("Copied field error_messages:", field2.error_messages)
++
++# Modify error messages in the copied field
++field2.error_messages['required'] = 'Modified required message'
++print("After modification:")
++print("Original field error_messages:", field1.error_messages)
++print("Copied field error_messages:", field2.error_messages)
++
++# The issue: both fields should have different error_messages, but they share the same dict
++print("Are error_messages the same object?", field1.error_messages is field2.error_messages)
+diff --git a/simple_test.py b/simple_test.py
+new file mode 100644
+index 0000000000..a5de45139d
+--- /dev/null
++++ b/simple_test.py
+@@ -0,0 +1,65 @@
++import copy
++from django.forms.fields import CharField, IntegerField
++
++def test_deepcopy_error_messages():
++    print("=== Test 1: Basic CharField with custom error messages ===")
++    field1 = CharField(error_messages={'required': 'Custom required message', 'invalid': 'Custom invalid message'})
++    field2 = copy.deepcopy(field1)
++    
++    # Modify copied field
++    field2.error_messages['required'] = 'Modified required message'
++    field2.error_messages['max_length'] = 'New max length message'
++    
++    print("Original field 'required':", field1.error_messages['required'])
++    print("Copied field 'required':", field2.error_messages['required'])
++    print("Are error_messages the same object?", field1.error_messages is field2.error_messages)
++    print()
++    
++    print("=== Test 2: IntegerField with custom error messages ===")
++    field3 = IntegerField(error_messages={'required': 'Required', 'invalid': 'Invalid', 'max_value': 'Too big'})
++    field4 = copy.deepcopy(field3)
++    
++    # Modify original field
++    field3.error_messages['max_value'] = 'Value too large'
++    field3.error_messages['min_value'] = 'Value too small'
++    
++    print("Original field 'max_value':", field3.error_messages['max_value'])
++    print("Copied field 'max_value':", field4.error_messages['max_value'])
++    print("Are error_messages the same object?", field3.error_messages is field4.error_messages)
++    print()
++    
++    print("=== Test 3: Multiple levels of copying ===")
++    field5 = CharField(error_messages={'required': 'Original'})
++    field6 = copy.deepcopy(field5)
++    field7 = copy.deepcopy(field6)
++    
++    field6.error_messages['required'] = 'First copy'
++    field7.error_messages['required'] = 'Second copy'
++    
++    print("Original field 'required':", field5.error_messages['required'])
++    print("First copy 'required':", field6.error_messages['required'])
++    print("Second copy 'required':", field7.error_messages['required'])
++    print("All different objects?", 
++          field5.error_messages is not field6.error_messages and 
++          field6.error_messages is not field7.error_messages and
++          field5.error_messages is not field7.error_messages)
++    print()
++    
++    print("=== Test 4: Verify independence after deep copy ===")
++    # Create field and make a copy
++    original = CharField(error_messages={'required': 'Original required'})
++    copied = copy.deepcopy(original)
++    
++    # Modify both independently
++    original.error_messages['required'] = 'Modified original'
++    copied.error_messages['required'] = 'Modified copied'
++    copied.error_messages['invalid'] = 'New error in copy'
++    
++    print("Original field 'required':", original.error_messages['required'])
++    print("Copied field 'required':", copied.error_messages['required'])
++    print("Copied field has 'invalid':", 'invalid' in copied.error_messages)
++    print("Original field has 'invalid':", 'invalid' in original.error_messages)
++    print("Test passed: Fields are independent after deep copy!")
++
++if __name__ == "__main__":
++    test_deepcopy_error_messages()

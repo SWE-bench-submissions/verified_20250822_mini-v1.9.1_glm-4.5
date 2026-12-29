@@ -1,0 +1,326 @@
+diff --git a/apply_fix.py b/apply_fix.py
+new file mode 100644
+index 000000000..921eca212
+--- /dev/null
++++ b/apply_fix.py
+@@ -0,0 +1,31 @@
++# Read the file
++with open('sklearn/svm/base.py', 'r') as f:
++    lines = f.readlines()
++
++# Find the line with n_SV
++for i, line in enumerate(lines):
++    if 'n_SV = self.support_vectors_.shape[0]' in line:
++        # Insert the new code after this line
++        indent = '        '  # 8 spaces to match existing indentation
++        new_lines = [
++            indent + 'if n_SV == 0:\n',
++            indent + '    # Handle the case where there are no support vectors\n',
++            indent + '    self.dual_coef_ = sp.csr_matrix([])\n',
++            indent + 'else:\n',
++            indent + '    dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n',
++            indent + '    dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n',
++            indent + '                                 dual_coef_indices.size / n_class)\n',
++            indent + '    self.dual_coef_ = sp.csr_matrix(\n',
++            indent + '        (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n',
++            indent + '        (n_class, n_SV))\n'
++        ]
++        
++        # Replace the old lines (from i+2 to i+7) with new lines
++        lines[i+2:i+8] = new_lines
++        break
++
++# Write back to file
++with open('sklearn/svm/base.py', 'w') as f:
++    f.writelines(lines)
++
++print("Fix applied successfully!")
+diff --git a/debug_issue.py b/debug_issue.py
+new file mode 100644
+index 000000000..aa2e3f9c4
+--- /dev/null
++++ b/debug_issue.py
+@@ -0,0 +1,80 @@
++import numpy as np
++import scipy
++import sklearn
++from sklearn.svm import SVR
++
++print("Debugging the ZeroDivisionError issue...")
++
++x_train = np.array([[0, 1, 0, 0],
++                   [0, 0, 0, 1],
++                   [0, 0, 1, 0],
++                   [0, 0, 0, 1]])
++y_train = np.array([0.04, 0.04, 0.10, 0.16])
++
++model = SVR(C=316.227766017, cache_size=200, coef0=0.0, degree=3, epsilon=0.1,
++            gamma=1.0, kernel='linear', max_iter=15000,
++            shrinking=True, tol=0.001, verbose=False)
++
++print("Testing with sparse data...")
++xtrain = scipy.sparse.csr_matrix(x_train)
++
++# Let's monkey patch the _sparse_fit method to add debug info
++original_sparse_fit = model._sparse_fit
++
++def debug_sparse_fit(self, X, y, sample_weight, solver_type, kernel, random_seed):
++    print(f"Debug: X.shape = {X.shape}")
++    print(f"Debug: y.shape = {y.shape}")
++    
++    # Call the original method up to the point where the error occurs
++    X.data = np.asarray(X.data, dtype=np.float64, order='C')
++    X.sort_indices()
++
++    kernel_type = self._sparse_kernels.index(kernel)
++    
++    from sklearn import svm
++    svm.libsvm_sparse.set_verbosity_wrap(self.verbose)
++
++    self.support_, self.support_vectors_, dual_coef_data, \
++        self.intercept_, self._n_support, \
++        self.probA_, self.probB_, self.fit_status_ = \
++        svm.libsvm_sparse.libsvm_sparse_train(
++            X.shape[1], X.data, X.indices, X.indptr, y, solver_type,
++            kernel_type, self.degree, self._gamma, self.coef0, self.tol,
++            self.C, self.class_weight_,
++            sample_weight, self.nu, self.cache_size, self.epsilon,
++            int(self.shrinking), int(self.probability), self.max_iter,
++            random_seed)
++
++    self._warn_from_fit_status()
++
++    if hasattr(self, "classes_"):
++        n_class = len(self.classes_) - 1
++        print(f"Debug: Classification case, n_class = {n_class}")
++    else:  # regression
++        n_class = 1
++        print(f"Debug: Regression case, n_class = {n_class}")
++    
++    n_SV = self.support_vectors_.shape[0]
++    print(f"Debug: n_SV (number of support vectors) = {n_SV}")
++    print(f"Debug: support_vectors_.shape = {self.support_vectors_.shape}")
++    
++    dual_coef_indices = np.tile(np.arange(n_SV), n_class)
++    print(f"Debug: dual_coef_indices.size = {dual_coef_indices.size}")
++    print(f"Debug: dual_coef_indices = {dual_coef_indices}")
++    
++    # This is where the error occurs
++    try:
++        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,
++                                     dual_coef_indices.size / n_class)
++        print(f"Debug: dual_coef_indptr = {dual_coef_indptr}")
++    except ZeroDivisionError as e:
++        print(f"Debug: ZeroDivisionError: dual_coef_indices.size / n_class = {dual_coef_indices.size} / {n_class}")
++        raise e
++
++model._sparse_fit = debug_sparse_fit.__get__(model, type(model))
++
++try:
++    model.fit(xtrain, y_train)
++    print("Sparse fit successful!")
++except Exception as e:
++    print(f"Error occurred: {type(e).__name__}: {e}")
+diff --git a/fix_svm.py b/fix_svm.py
+new file mode 100644
+index 000000000..c0506b2b8
+--- /dev/null
++++ b/fix_svm.py
+@@ -0,0 +1,20 @@
++import re
++
++# Read the original file
++with open('sklearn/svm/base.py', 'r') as f:
++    content = f.read()
++
++# Define the pattern to match the section we want to replace
++pattern = r'(\s+n_SV = self\.support_vectors_\.\[0\]\n\n\s+)dual_coef_indices = np\.tile\(np\.arange\(n_SV\), n_class\)\n(\s+)dual_coef_indptr = np\.arange\(0, dual_coef_indices\.size \+ 1,\n(\s+)dual_coef_indices\.size / n_class\)\n(\s+)self\.dual_coef_ = sp\.csr_matrix\(\n(\s+)\(dual_coef_data, dual_coef_indices, dual_coef_indptr\),\n(\s+)\(n_class, n_SV\)\)'
++
++# Define the replacement
++replacement = r'\1if n_SV == 0:\n\2    # Handle the case where there are no support vectors\n\2    self.dual_coef_ = sp.csr_matrix([])\n\2else:\n\2    dual_coef_indices = np.tile(np.arange(n_SV), n_class)\n\2    dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,\n\3                                     dual_coef_indices.size / n_class)\n\4    self.dual_coef_ = sp.csr_matrix(\n\5        (dual_coef_data, dual_coef_indices, dual_coef_indptr),\n\6        (n_class, n_SV))'
++
++# Apply the replacement
++new_content = re.sub(pattern, replacement, content)
++
++# Write the modified content back to the file
++with open('sklearn/svm/base.py', 'w') as f:
++    f.write(new_content)
++
++print("Fix applied successfully!")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 000000000..5ac5360e6
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,28 @@
++import numpy as np
++import scipy
++import sklearn
++from sklearn.svm import SVR
++
++print("Reproducing the ZeroDivisionError issue...")
++
++x_train = np.array([[0, 1, 0, 0],
++                   [0, 0, 0, 1],
++                   [0, 0, 1, 0],
++                   [0, 0, 0, 1]])
++y_train = np.array([0.04, 0.04, 0.10, 0.16])
++
++model = SVR(C=316.227766017, cache_size=200, coef0=0.0, degree=3, epsilon=0.1,
++            gamma=1.0, kernel='linear', max_iter=15000,
++            shrinking=True, tol=0.001, verbose=False)
++
++print("Testing with dense data (should work)...")
++model.fit(x_train, y_train)
++print("Dense fit successful!")
++
++print("Testing with sparse data (should fail with ZeroDivisionError)...")
++xtrain = scipy.sparse.csr_matrix(x_train)
++try:
++    model.fit(xtrain, y_train)
++    print("Sparse fit successful!")
++except Exception as e:
++    print(f"Error occurred: {type(e).__name__}: {e}")
+diff --git a/sklearn/svm/base.py b/sklearn/svm/base.py
+index 64cebe837..de2a50b58 100644
+--- a/sklearn/svm/base.py
++++ b/sklearn/svm/base.py
+@@ -286,12 +286,16 @@ class BaseLibSVM(BaseEstimator, metaclass=ABCMeta):
+             n_class = 1
+         n_SV = self.support_vectors_.shape[0]
+ 
+-        dual_coef_indices = np.tile(np.arange(n_SV), n_class)
+-        dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,
+-                                     dual_coef_indices.size / n_class)
+-        self.dual_coef_ = sp.csr_matrix(
+-            (dual_coef_data, dual_coef_indices, dual_coef_indptr),
+-            (n_class, n_SV))
++        if n_SV == 0:
++            # Handle the case where there are no support vectors
++            self.dual_coef_ = sp.csr_matrix([])
++        else:
++            dual_coef_indices = np.tile(np.arange(n_SV), n_class)
++            dual_coef_indptr = np.arange(0, dual_coef_indices.size + 1,
++                                         dual_coef_indices.size / n_class)
++            self.dual_coef_ = sp.csr_matrix(
++                (dual_coef_data, dual_coef_indices, dual_coef_indptr),
++                (n_class, n_SV))
+ 
+     def predict(self, X):
+         """Perform regression on samples in X.
+diff --git a/test_arange.py b/test_arange.py
+new file mode 100644
+index 000000000..94d916ca3
+--- /dev/null
++++ b/test_arange.py
+@@ -0,0 +1,16 @@
++import numpy as np
++
++print("Testing np.arange with step=0...")
++
++try:
++    result = np.arange(0, 1, 0)
++    print(f"Result: {result}")
++except Exception as e:
++    print(f"Error: {type(e).__name__}: {e}")
++
++print("Testing 0/1...")
++try:
++    result = 0/1
++    print(f"Result: {result}")
++except Exception as e:
++    print(f"Error: {type(e).__name__}: {e}")
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 000000000..0ee01e79d
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,50 @@
++import numpy as np
++import scipy
++from sklearn.svm import SVR, SVC
++from sklearn.datasets import make_classification, make_regression
++
++print("Testing edge cases to ensure the fix is robust...")
++
++# Test 1: SVR with different parameters
++print("\nTest 1: SVR with different parameters")
++X, y = make_regression(n_samples=10, n_features=5, random_state=42)
++X_sparse = scipy.sparse.csr_matrix(X)
++
++model = SVR(kernel='linear', C=1.0)
++try:
++    model.fit(X_sparse, y)
++    print(f"SVR fit successful. Support vectors: {model.support_vectors_.shape[0]}")
++except Exception as e:
++    print(f"SVR failed: {type(e).__name__}: {e}")
++
++# Test 2: SVC with sparse data (should still work)
++print("\nTest 2: SVC with sparse data")
++X, y = make_classification(n_samples=10, n_features=5, n_classes=2, random_state=42)
++X_sparse = scipy.sparse.csr_matrix(X)
++
++model = SVC(kernel='linear', C=1.0)
++try:
++    model.fit(X_sparse, y)
++    print(f"SVC fit successful. Support vectors: {model.support_vectors_.shape[0]}")
++except Exception as e:
++    print(f"SVC failed: {type(e).__name__}: {e}")
++
++# Test 3: Original problematic case with slight variations
++print("\nTest 3: Original problematic case with variations")
++x_train = np.array([[0, 1, 0, 0],
++                   [0, 0, 0, 1],
++                   [0, 0, 1, 0],
++                   [0, 0, 0, 1]])
++y_train = np.array([0.04, 0.04, 0.10, 0.16])
++
++# Test with different C values
++for C in [0.1, 1.0, 10.0, 100.0]:
++    model = SVR(C=C, kernel='linear')
++    xtrain = scipy.sparse.csr_matrix(x_train)
++    try:
++        model.fit(xtrain, y_train)
++        print(f"SVR with C={C} successful. SV: {model.support_vectors_.shape[0]}")
++    except Exception as e:
++        print(f"SVR with C={C} failed: {type(e).__name__}: {e}")
++
++print("\nAll edge case tests completed!")
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 000000000..a26c6ec1a
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,32 @@
++import numpy as np
++import scipy
++import sklearn
++from sklearn.svm import SVR
++
++print("Testing that the fix produces the expected result...")
++
++x_train = np.array([[0, 1, 0, 0],
++                   [0, 0, 0, 1],
++                   [0, 0, 1, 0],
++                   [0, 0, 0, 1]])
++y_train = np.array([0.04, 0.04, 0.10, 0.16])
++
++model = SVR(C=316.227766017, cache_size=200, coef0=0.0, degree=3, epsilon=0.1,
++            gamma=1.0, kernel='linear', max_iter=15000,
++            shrinking=True, tol=0.001, verbose=False)
++
++print("Testing with sparse data...")
++xtrain = scipy.sparse.csr_matrix(x_train)
++model.fit(xtrain, y_train)
++
++print(f"Number of support vectors: {model.support_vectors_.shape[0]}")
++print(f"dual_coef_ type: {type(model.dual_coef_)}")
++print(f"dual_coef_ shape: {model.dual_coef_.shape}")
++print(f"dual_coef_ data: {model.dual_coef_.data}")
++print(f"dual_coef_ nnz: {model.dual_coef_.nnz}")
++
++# Check if it's an empty CSR matrix as expected
++if model.dual_coef_.shape == (1, 0) and model.dual_coef_.nnz == 0:
++    print("SUCCESS: dual_coef_ is an empty CSR matrix as expected!")
++else:
++    print("UNEXPECTED: dual_coef_ is not an empty CSR matrix")

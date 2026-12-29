@@ -1,0 +1,200 @@
+diff --git a/lib/matplotlib/text.py b/lib/matplotlib/text.py
+index d4922fc517..4b3c25d6fd 100644
+--- a/lib/matplotlib/text.py
++++ b/lib/matplotlib/text.py
+@@ -1456,7 +1456,7 @@ class _AnnotationBase:
+                  xycoords='data',
+                  annotation_clip=None):
+ 
+-        self.xy = xy
++        self.xy = np.asarray(xy).copy()
+         self.xycoords = xycoords
+         self.set_annotation_clip(annotation_clip)
+ 
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..bbf5ef0066
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,23 @@
++import numpy as np
++import matplotlib.pyplot as plt
++
++fig = plt.figure("test")
++
++ax = fig.add_axes([0.13, 0.15, .8, .8])
++ax.set_xlim(-5, 5)
++ax.set_ylim(-3, 3)
++
++xy_0 = np.array((-4, 1))
++xy_f = np.array((-1, 1))
++# this annotation is messed by later changing the array passed as xy kwarg
++ax.annotate('', xy=xy_0, xytext=xy_f, arrowprops=dict(arrowstyle='<->'))
++xy_0[1] = 3  # <--this updates the arrow position
++
++xy_0 = np.array((1, 1))
++xy_f = np.array((4, 1))
++# using a copy of the array helps spoting where the problem is
++ax.annotate('', xy=xy_0.copy(), xytext=xy_f, arrowprops=dict(arrowstyle='<->'))
++xy_0[1] = 3
++
++plt.savefig('test_output.png')
++print("Test image saved as test_output.png")
+diff --git a/test_annotation_array_copy.py b/test_annotation_array_copy.py
+new file mode 100644
+index 0000000000..34a2587614
+--- /dev/null
++++ b/test_annotation_array_copy.py
+@@ -0,0 +1,35 @@
++import numpy as np
++import matplotlib.pyplot as plt
++import matplotlib.testing as mpl_testing
++
++def test_annotation_array_copy():
++    """Test that annotations copy the xy array instead of storing a reference."""
++    fig, ax = plt.subplots()
++    
++    # Create a numpy array for xy position
++    xy_array = np.array([1.0, 2.0])
++    
++    # Create annotation with the array
++    ann = ax.annotate('test', xy=xy_array, xytext=(0, 0), 
++                     arrowprops=dict(arrowstyle='->'))
++    
++    # Store the original annotation position
++    original_xy = ann.xy.copy()
++    
++    # Modify the original array
++    xy_array[0] = 5.0
++    xy_array[1] = 6.0
++    
++    # Check that the annotation position hasn't changed
++    np.testing.assert_array_equal(ann.xy, original_xy, 
++                                 "Annotation position changed when original array was modified")
++    
++    # Also test that the modified array has the new values
++    np.testing.assert_array_equal(xy_array, [5.0, 6.0], 
++                                 "Original array was not modified correctly")
++    
++    plt.close(fig)
++
++if __name__ == "__main__":
++    test_annotation_array_copy()
++    print("Test passed: Annotation correctly copies the xy array")
+diff --git a/test_edge_cases.png b/test_edge_cases.png
+new file mode 100644
+index 0000000000..caa9d48aad
+Binary files /dev/null and b/test_edge_cases.png differ
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..af3e73a35b
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,43 @@
++import numpy as np
++import matplotlib.pyplot as plt
++
++fig = plt.figure("test")
++ax = fig.add_axes([0.13, 0.15, .8, .8])
++ax.set_xlim(-5, 5)
++ax.set_ylim(-3, 3)
++
++# Test case 1: Tuple input
++xy_tuple = (-4, 1)
++ann1 = ax.annotate('', xy=xy_tuple, xytext=(0, 0), arrowprops=dict(arrowstyle='<->'))
++print(f"Tuple input - Original: {xy_tuple}, Annotation: {ann1.xy}")
++
++# Test case 2: List input
++xy_list = [-2, 1]
++ann2 = ax.annotate('', xy=xy_list, xytext=(0, 0), arrowprops=dict(arrowstyle='<->'))
++print(f"List input - Original: {xy_list}, Annotation: {ann2.xy}")
++
++# Test case 3: Numpy array input
++xy_array = np.array([0, 1])
++ann3 = ax.annotate('', xy=xy_array, xytext=(0, 0), arrowprops=dict(arrowstyle='<->'))
++print(f"Numpy array input - Original: {xy_array}, Annotation: {ann3.xy}")
++
++# Test case 4: Modify numpy array after annotation
++xy_array[1] = 2
++print(f"After modification - Array: {xy_array}, Annotation: {ann3.xy}")
++
++if ann3.xy[1] == 1:  # Should still be 1, not 2
++    print("SUCCESS: Numpy array modification didn't affect annotation")
++else:
++    print("FAILURE: Numpy array modification affected annotation")
++
++# Test case 5: Modify list after annotation
++xy_list[1] = 2
++print(f"After modification - List: {xy_list}, Annotation: {ann2.xy}")
++
++if ann2.xy[1] == 1:  # Should still be 1, not 2
++    print("SUCCESS: List modification didn't affect annotation")
++else:
++    print("FAILURE: List modification affected annotation")
++
++plt.savefig('test_edge_cases.png')
++print("\nEdge cases test image saved as test_edge_cases.png")
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..1023d4fbd0
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,50 @@
++import numpy as np
++import matplotlib.pyplot as plt
++
++fig = plt.figure("test")
++ax = fig.add_axes([0.13, 0.15, .8, .8])
++ax.set_xlim(-5, 5)
++ax.set_ylim(-3, 3)
++
++# Test case 1: Without copy (should be fixed now)
++xy_0 = np.array((-4, 1))
++xy_f = np.array((-1, 1))
++ann1 = ax.annotate('', xy=xy_0, xytext=xy_f, arrowprops=dict(arrowstyle='<->'))
++
++# Store the original xy position from the annotation
++original_xy = ann1.xy.copy()
++print(f"Original annotation xy: {original_xy}")
++
++# Modify the original array
++xy_0[1] = 3
++print(f"Modified array xy_0: {xy_0}")
++print(f"Annotation xy after modification: {ann1.xy}")
++
++# Check if the annotation position changed
++if np.array_equal(ann1.xy, original_xy):
++    print("SUCCESS: Annotation position did not change when array was modified")
++else:
++    print("FAILURE: Annotation position changed when array was modified")
++
++# Test case 2: With explicit copy (should work the same way)
++xy_0 = np.array((1, 1))
++xy_f = np.array((4, 1))
++ann2 = ax.annotate('', xy=xy_0.copy(), xytext=xy_f, arrowprops=dict(arrowstyle='<->'))
++
++# Store the original xy position from the annotation
++original_xy2 = ann2.xy.copy()
++print(f"\nOriginal annotation xy (with copy): {original_xy2}")
++
++# Modify the original array
++xy_0[1] = 3
++print(f"Modified array xy_0: {xy_0}")
++print(f"Annotation xy after modification (with copy): {ann2.xy}")
++
++# Check if the annotation position changed
++if np.array_equal(ann2.xy, original_xy2):
++    print("SUCCESS: Annotation position did not change when array was modified")
++else:
++    print("FAILURE: Annotation position changed when array was modified")
++
++plt.savefig('test_fix_output.png')
++print("\nTest image saved as test_fix_output.png")
+diff --git a/test_fix_output.png b/test_fix_output.png
+new file mode 100644
+index 0000000000..af3a852a72
+Binary files /dev/null and b/test_fix_output.png differ
+diff --git a/test_output.png b/test_output.png
+new file mode 100644
+index 0000000000..af3a852a72
+Binary files /dev/null and b/test_output.png differ

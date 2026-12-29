@@ -1,0 +1,228 @@
+diff --git a/django/db/models/aggregates.py b/django/db/models/aggregates.py
+index da4ff928aa..a062c98c59 100644
+--- a/django/db/models/aggregates.py
++++ b/django/db/models/aggregates.py
+@@ -97,6 +97,7 @@ class Aggregate(Func):
+ 
+ 
+ class Avg(FixDurationInputMixin, NumericOutputFieldMixin, Aggregate):
++    allow_distinct = True
+     function = 'AVG'
+     name = 'Avg'
+ 
+@@ -119,11 +120,13 @@ class Count(Aggregate):
+ 
+ 
+ class Max(Aggregate):
++    allow_distinct = True
+     function = 'MAX'
+     name = 'Max'
+ 
+ 
+ class Min(Aggregate):
++    allow_distinct = True
+     function = 'MIN'
+     name = 'Min'
+ 
+@@ -140,6 +143,7 @@ class StdDev(NumericOutputFieldMixin, Aggregate):
+ 
+ 
+ class Sum(FixDurationInputMixin, Aggregate):
++    allow_distinct = True
+     function = 'SUM'
+     name = 'Sum'
+ 
+diff --git a/test_distinct_aggregates.py b/test_distinct_aggregates.py
+new file mode 100644
+index 0000000000..e2e80b32b4
+--- /dev/null
++++ b/test_distinct_aggregates.py
+@@ -0,0 +1,91 @@
++#!/usr/bin/env python
++"""
++Test script to verify that DISTINCT support works for Avg and Sum aggregates.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.db import models
++from django.db.models import Avg, Sum, Max, Min, Count
++
++# Create a simple test model
++class TestModel(models.Model):
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test'
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++def test_distinct_aggregates():
++    """Test that DISTINCT works with Avg, Sum, Max, and Min aggregates."""
++    
++    # Clear any existing data
++    TestModel.objects.all().delete()
++    
++    # Create test data
++    TestModel.objects.create(value=10)
++    TestModel.objects.create(value=20)
++    TestModel.objects.create(value=20)  # Duplicate
++    TestModel.objects.create(value=30)
++    TestModel.objects.create(value=30)  # Duplicate
++    TestModel.objects.create(value=30)  # Duplicate
++    
++    print("Testing DISTINCT aggregates...")
++    
++    try:
++        # Test Avg with DISTINCT
++        avg_distinct = TestModel.objects.aggregate(Avg('value', distinct=True))
++        print(f"Avg with DISTINCT: {avg_distinct}")
++        
++        # Test Sum with DISTINCT
++        sum_distinct = TestModel.objects.aggregate(Sum('value', distinct=True))
++        print(f"Sum with DISTINCT: {sum_distinct}")
++        
++        # Test Max with DISTINCT
++        max_distinct = TestModel.objects.aggregate(Max('value', distinct=True))
++        print(f"Max with DISTINCT: {max_distinct}")
++        
++        # Test Min with DISTINCT
++        min_distinct = TestModel.objects.aggregate(Min('value', distinct=True))
++        print(f"Min with DISTINCT: {min_distinct}")
++        
++        # Test Count with DISTINCT (already supported)
++        count_distinct = TestModel.objects.aggregate(Count('value', distinct=True))
++        print(f"Count with DISTINCT: {count_distinct}")
++        
++        print("\nAll DISTINCT aggregate tests passed!")
++        return True
++        
++    except Exception as e:
++        print(f"Error testing DISTINCT aggregates: {e}")
++        return False
++
++if __name__ == '__main__':
++    success = test_distinct_aggregates()
++    sys.exit(0 if success else 1)
+diff --git a/test_regular_aggregates.py b/test_regular_aggregates.py
+new file mode 100644
+index 0000000000..adeb1c7215
+--- /dev/null
++++ b/test_regular_aggregates.py
+@@ -0,0 +1,91 @@
++#!/usr/bin/env python
++"""
++Test script to verify that regular (non-DISTINCT) aggregates still work.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.db import models
++from django.db.models import Avg, Sum, Max, Min, Count
++
++# Create a simple test model
++class TestModel(models.Model):
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test'
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++def test_regular_aggregates():
++    """Test that regular aggregates work without DISTINCT."""
++    
++    # Clear any existing data
++    TestModel.objects.all().delete()
++    
++    # Create test data
++    TestModel.objects.create(value=10)
++    TestModel.objects.create(value=20)
++    TestModel.objects.create(value=20)  # Duplicate
++    TestModel.objects.create(value=30)
++    TestModel.objects.create(value=30)  # Duplicate
++    TestModel.objects.create(value=30)  # Duplicate
++    
++    print("Testing regular aggregates...")
++    
++    try:
++        # Test Avg without DISTINCT
++        avg_regular = TestModel.objects.aggregate(Avg('value'))
++        print(f"Avg without DISTINCT: {avg_regular}")
++        
++        # Test Sum without DISTINCT
++        sum_regular = TestModel.objects.aggregate(Sum('value'))
++        print(f"Sum without DISTINCT: {sum_regular}")
++        
++        # Test Max without DISTINCT
++        max_regular = TestModel.objects.aggregate(Max('value'))
++        print(f"Max without DISTINCT: {max_regular}")
++        
++        # Test Min without DISTINCT
++        min_regular = TestModel.objects.aggregate(Min('value'))
++        print(f"Min without DISTINCT: {min_regular}")
++        
++        # Test Count without DISTINCT
++        count_regular = TestModel.objects.aggregate(Count('value'))
++        print(f"Count without DISTINCT: {count_regular}")
++        
++        print("\nAll regular aggregate tests passed!")
++        return True
++        
++    except Exception as e:
++        print(f"Error testing regular aggregates: {e}")
++        return False
++
++if __name__ == '__main__':
++    success = test_regular_aggregates()
++    sys.exit(0 if success else 1)

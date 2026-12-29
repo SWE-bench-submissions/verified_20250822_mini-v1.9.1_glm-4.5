@@ -1,0 +1,350 @@
+diff --git a/clean_fix_query.py b/clean_fix_query.py
+new file mode 100644
+index 0000000000..f5dd5c28b5
+--- /dev/null
++++ b/clean_fix_query.py
+@@ -0,0 +1,40 @@
++#!/usr/bin/env python
++"""
++Script to clean up the resolve_lookup_value method in query.py
++"""
++
++import re
++
++# Read the file
++with open('./django/db/models/sql/query.py', 'r') as f:
++    lines = f.readlines()
++
++# Find the problematic section and fix it
++fixed_lines = []
++i = 0
++while i < len(lines):
++    line = lines[i]
++    
++    # Look for the pattern we need to fix
++    if "if isinstance(value, list):" in line and i > 0:
++        # Check if this is the first occurrence (the correct one)
++        if "value = list(resolved_values)" not in lines[i-1]:
++            # This is the incorrect duplicate, skip until we find the correct version
++            while i < len(lines) and "return value" not in lines[i]:
++                i += 1
++            continue
++    
++    # Look for the old incorrect line pattern
++    if "            value = list(resolved_values)" in line and "if isinstance(value, list):" not in lines[i-1]:
++        # Skip this line and the next two (else and tuple line)
++        i += 3
++        continue
++    
++    fixed_lines.append(line)
++    i += 1
++
++# Write back to file
++with open('./django/db/models/sql/query.py', 'w') as f:
++    f.writelines(fixed_lines)
++
++print("Cleaned up the resolve_lookup_value method")
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index ea51912e8b..41cc513a06 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -1073,7 +1073,10 @@ class Query(BaseExpression):
+                         ))
+                 else:
+                     resolved_values.append(sub_value)
+-            value = tuple(resolved_values)
++            if isinstance(value, list):
++                value = list(resolved_values)
++            else:
++                value = tuple(resolved_values)
+         return value
+ 
+     def solve_lookup_type(self, lookup):
+diff --git a/fix_query.py b/fix_query.py
+new file mode 100644
+index 0000000000..104df43447
+--- /dev/null
++++ b/fix_query.py
+@@ -0,0 +1,26 @@
++#!/usr/bin/env python
++"""
++Script to fix the resolve_lookup_value method in query.py
++"""
++
++import re
++
++# Read the file
++with open('./django/db/models/sql/query.py', 'r') as f:
++    content = f.read()
++
++# Find and replace the problematic line
++old_line = "            value = tuple(resolved_values)"
++new_lines = """            if isinstance(value, list):
++                value = list(resolved_values)
++            else:
++                value = tuple(resolved_values)"""
++
++# Replace the line
++content = content.replace(old_line, new_lines)
++
++# Write back to file
++with open('./django/db/models/sql/query.py', 'w') as f:
++    f.write(content)
++
++print("Fixed the resolve_lookup_value method")
+diff --git a/reapply_fix.py b/reapply_fix.py
+new file mode 100644
+index 0000000000..cf7086d490
+--- /dev/null
++++ b/reapply_fix.py
+@@ -0,0 +1,23 @@
++#!/usr/bin/env python
++"""
++Script to reapply the fix to resolve_lookup_value method in query.py
++"""
++
++import re
++
++# Read the file
++with open('./django/db/models/sql/query.py', 'r') as f:
++    content = f.read()
++
++# Find the location where we need to insert the fix
++pattern = r'(                else:\n                    resolved_values\.append\(sub_value\)\n)(        return value)'
++replacement = r'\1            if isinstance(value, list):\n                value = list(resolved_values)\n            else:\n                value = tuple(resolved_values)\n\2'
++
++# Apply the fix
++content = re.sub(pattern, replacement, content)
++
++# Write back to file
++with open('./django/db/models/sql/query.py', 'w') as f:
++    f.write(content)
++
++print("Reapplied the fix to resolve_lookup_value method")
+diff --git a/test_actual_fix.py b/test_actual_fix.py
+new file mode 100644
+index 0000000000..4e4c9b329c
+--- /dev/null
++++ b/test_actual_fix.py
+@@ -0,0 +1,54 @@
++#!/usr/bin/env python
++"""
++Test script to verify the actual fix in resolve_lookup_value
++"""
++
++import sys
++import os
++
++# Add the django path to sys.path
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), '.'))
++
++# Let's test the actual method logic directly
++def test_actual_logic():
++    # Simulate the fixed logic in resolve_lookup_value
++    def fixed_logic(value):
++        if hasattr(value, 'resolve_expression'):
++            return value  # Skip for this test
++        elif isinstance(value, (list, tuple)):
++            resolved_values = []
++            for sub_value in value:
++                if hasattr(sub_value, 'resolve_expression'):
++                    resolved_values.append(sub_value)  # Skip for this test
++                else:
++                    resolved_values.append(sub_value)
++            # This is the fixed logic
++            if isinstance(value, list):
++                value = list(resolved_values)
++            else:
++                value = tuple(resolved_values)
++        return value
++    
++    # Test with list input
++    list_input = [1, 2, 3]
++    print("Input type:", type(list_input))
++    print("Input value:", list_input)
++    
++    result = fixed_logic(list_input)
++    print("Output type:", type(result))
++    print("Output value:", result)
++    print("Is output same type as input?", type(result) == type(list_input))
++    print()
++    
++    # Test with tuple input
++    tuple_input = (1, 2, 3)
++    print("Input type:", type(tuple_input))
++    print("Input value:", tuple_input)
++    
++    result = fixed_logic(tuple_input)
++    print("Output type:", type(result))
++    print("Output value:", result)
++    print("Is output same type as input?", type(result) == type(tuple_input))
++
++if __name__ == "__main__":
++    test_actual_logic()
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..7960de5b5a
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,52 @@
++#!/usr/bin/env python
++"""
++Test script to verify edge cases for the resolve_lookup_value fix
++"""
++
++def test_edge_cases():
++    # Simulate the fixed logic in resolve_lookup_value
++    def fixed_logic(value):
++        if hasattr(value, 'resolve_expression'):
++            return value  # Skip for this test
++        elif isinstance(value, (list, tuple)):
++            resolved_values = []
++            for sub_value in value:
++                if hasattr(sub_value, 'resolve_expression'):
++                    resolved_values.append(sub_value)  # Skip for this test
++                else:
++                    resolved_values.append(sub_value)
++            # This is the fixed logic
++            if isinstance(value, list):
++                value = list(resolved_values)
++            else:
++                value = tuple(resolved_values)
++        return value
++    
++    # Test cases
++    test_cases = [
++        ([1, 2, 3], "list with integers"),
++        (['a', 'b', 'c'], "list with strings"),
++        ([], "empty list"),
++        ((1, 2, 3), "tuple with integers"),
++        (('a', 'b', 'c'), "tuple with strings"),
++        ((), "empty tuple"),
++        ([1, 'mixed', 3.14], "list with mixed types"),
++        ((1, 'mixed', 3.14), "tuple with mixed types"),
++    ]
++    
++    print("Testing edge cases:")
++    print("=" * 50)
++    
++    for input_value, description in test_cases:
++        result = fixed_logic(input_value)
++        same_type = type(result) == type(input_value)
++        same_value = list(result) == list(input_value)  # Compare as lists for content
++        
++        print(f"{description}:")
++        print(f"  Input:  {input_value} ({type(input_value).__name__})")
++        print(f"  Output: {result} ({type(result).__name__})")
++        print(f"  Same type: {same_type}, Same value: {same_value}")
++        print()
++
++if __name__ == "__main__":
++    test_edge_cases()
+diff --git a/test_resolve_lookup_value.py b/test_resolve_lookup_value.py
+new file mode 100644
+index 0000000000..81c0c587ad
+--- /dev/null
++++ b/test_resolve_lookup_value.py
+@@ -0,0 +1,46 @@
++#!/usr/bin/env python
++"""
++Test script to reproduce the issue with resolve_lookup_value
++coercing list to tuple.
++"""
++
++import sys
++import os
++
++# Add the django path to sys.path
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), '.'))
++
++from django.db.models.sql.query import Query
++from django.db.models import F
++
++# Create a simple mock model for testing
++class MockModel:
++    pass
++
++def test_resolve_lookup_value():
++    # Create a query instance
++    query = Query(MockModel)
++    
++    # Test with list input
++    list_input = [1, 2, F('field')]
++    print("Input type:", type(list_input))
++    print("Input value:", list_input)
++    
++    result = query.resolve_lookup_value(list_input, set(), True, False)
++    print("Output type:", type(result))
++    print("Output value:", result)
++    print("Is output same type as input?", type(result) == type(list_input))
++    print()
++    
++    # Test with tuple input
++    tuple_input = (1, 2, F('field'))
++    print("Input type:", type(tuple_input))
++    print("Input value:", tuple_input)
++    
++    result = query.resolve_lookup_value(tuple_input, set(), True, False)
++    print("Output type:", type(result))
++    print("Output value:", result)
++    print("Is output same type as input?", type(result) == type(tuple_input))
++
++if __name__ == "__main__":
++    test_resolve_lookup_value()
+diff --git a/test_resolve_lookup_value_simple.py b/test_resolve_lookup_value_simple.py
+new file mode 100644
+index 0000000000..462d08c75f
+--- /dev/null
++++ b/test_resolve_lookup_value_simple.py
+@@ -0,0 +1,51 @@
++#!/usr/bin/env python
++"""
++Simple test script to reproduce the issue with resolve_lookup_value
++coercing list to tuple.
++"""
++
++import sys
++import os
++
++# Add the django path to sys.path
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), '.'))
++
++# Let's test the core logic directly without Django model dependencies
++def test_type_conversion():
++    # Simulate the current logic in resolve_lookup_value
++    def current_logic(value):
++        if hasattr(value, 'resolve_expression'):
++            return value  # Skip for this test
++        elif isinstance(value, (list, tuple)):
++            resolved_values = []
++            for sub_value in value:
++                if hasattr(sub_value, 'resolve_expression'):
++                    resolved_values.append(sub_value)  # Skip for this test
++                else:
++                    resolved_values.append(sub_value)
++            value = tuple(resolved_values)  # This is the problematic line
++        return value
++    
++    # Test with list input
++    list_input = [1, 2, 3]
++    print("Input type:", type(list_input))
++    print("Input value:", list_input)
++    
++    result = current_logic(list_input)
++    print("Output type:", type(result))
++    print("Output value:", result)
++    print("Is output same type as input?", type(result) == type(list_input))
++    print()
++    
++    # Test with tuple input
++    tuple_input = (1, 2, 3)
++    print("Input type:", type(tuple_input))
++    print("Input value:", tuple_input)
++    
++    result = current_logic(tuple_input)
++    print("Output type:", type(result))
++    print("Output value:", result)
++    print("Is output same type as input?", type(result) == type(tuple_input))
++
++if __name__ == "__main__":
++    test_type_conversion()

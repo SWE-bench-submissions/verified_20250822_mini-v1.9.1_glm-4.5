@@ -1,0 +1,300 @@
+diff --git a/debug_issue.py b/debug_issue.py
+new file mode 100644
+index 0000000000..4321232ffe
+--- /dev/null
++++ b/debug_issue.py
+@@ -0,0 +1,58 @@
++from sympy import I, Add
++from sympy.core.numbers import ImaginaryUnit
++
++# Let's debug the expression step by step
++e = -2*I + (1 + I)**2
++print(f"Expression: {e}")
++print(f"Type: {type(e)}")
++print(f"Args: {e.args}")
++
++# Let's expand (1 + I)**2
++expanded = e.expand()
++print(f"Expanded: {expanded}")
++print(f"Expanded args: {expanded.args}")
++
++# Let's check each argument's properties
++for i, arg in enumerate(expanded.args):
++    print(f"Arg {i}: {arg}")
++    print(f"  is_real: {arg.is_real}")
++    print(f"  is_imaginary: {arg.is_imaginary}")
++    print(f"  is_zero: {arg.is_zero}")
++    
++    # Check if S.ImaginaryUnit*arg is real
++    result = (ImaginaryUnit*arg).is_real
++    print(f"  (I*arg).is_real: {result}")
++
++# Let's see what happens in the _eval_is_zero method
++nz = []
++z = 0
++im_or_z = False
++im = False
++
++for a in expanded.args:
++    if a.is_real:
++        if a.is_zero:
++            z += 1
++        elif a.is_zero is False:
++            nz.append(a)
++        else:
++            print("Could not determine if real arg is zero")
++            break
++    elif a.is_imaginary:
++        im = True
++        print(f"Found imaginary arg: {a}")
++    elif (ImaginaryUnit*a).is_real:
++        im_or_z = True
++        print(f"Found arg where (I*arg).is_real: {a}")
++    else:
++        print("Could not classify arg")
++        break
++
++print(f"z (zero count): {z}")
++print(f"nz (non-zero args): {nz}")
++print(f"im (has imaginary): {im}")
++print(f"im_or_z (has mixed): {im_or_z}")
++
++b = Add(*nz)
++print(f"b = Add(*nz): {b}")
++print(f"b.is_zero: {b.is_zero}")
+diff --git a/debug_issue2.py b/debug_issue2.py
+new file mode 100644
+index 0000000000..46d794b5f6
+--- /dev/null
++++ b/debug_issue2.py
+@@ -0,0 +1,71 @@
++from sympy import I, Add
++from sympy.core.numbers import ImaginaryUnit
++
++# Let's debug the original expression without expanding
++e = -2*I + (1 + I)**2
++print(f"Original expression: {e}")
++print(f"Args: {e.args}")
++
++# Let's check each argument's properties
++for i, arg in enumerate(e.args):
++    print(f"Arg {i}: {arg}")
++    print(f"  is_real: {arg.is_real}")
++    print(f"  is_imaginary: {arg.is_imaginary}")
++    print(f"  is_zero: {arg.is_zero}")
++    
++    # Check if S.ImaginaryUnit*arg is real
++    result = (ImaginaryUnit*arg).is_real
++    print(f"  (I*arg).is_real: {result}")
++
++# Let's see what happens in the _eval_is_zero method
++nz = []
++z = 0
++im_or_z = False
++im = False
++
++for a in e.args:
++    print(f"\nProcessing arg: {a}")
++    if a.is_real:
++        print(f"  {a} is real")
++        if a.is_zero:
++            z += 1
++            print(f"  {a} is zero, z = {z}")
++        elif a.is_zero is False:
++            nz.append(a)
++            print(f"  {a} is not zero, added to nz")
++        else:
++            print(f"  Could not determine if {a} is zero")
++            break
++    elif a.is_imaginary:
++        im = True
++        print(f"  {a} is imaginary, im = True")
++    elif (ImaginaryUnit*a).is_real:
++        im_or_z = True
++        print(f"  (I*{a}).is_real is True, im_or_z = True")
++    else:
++        print(f"  Could not classify {a}")
++        break
++
++print(f"\nResults:")
++print(f"z (zero count): {z}")
++print(f"nz (non-zero args): {nz}")
++print(f"im (has imaginary): {im}")
++print(f"im_or_z (has mixed): {im_or_z}")
++
++if z == len(e.args):
++    print("All args are zero, returning True")
++elif len(nz) == len(e.args):
++    print("All args are non-zero, returning None")
++else:
++    b = Add(*nz)
++    print(f"b = Add(*nz): {b}")
++    print(f"b.is_zero: {b.is_zero}")
++    
++    if b.is_zero:
++        print("b.is_zero is True")
++        if not im_or_z and not im:
++            print("No imaginary parts, returning True")
++        if im and not im_or_z:
++            print("Has imaginary parts but no mixed, returning False")
++    if b.is_zero is False:
++        print("b.is_zero is False, returning False")
+diff --git a/debug_issue3.py b/debug_issue3.py
+new file mode 100644
+index 0000000000..41360eb83e
+--- /dev/null
++++ b/debug_issue3.py
+@@ -0,0 +1,77 @@
++from sympy import I, Add
++
++# Let's debug the original expression without expanding
++e = -2*I + (1 + I)**2
++print(f"Original expression: {e}")
++print(f"Args: {e.args}")
++
++# Let's check each argument's properties
++for i, arg in enumerate(e.args):
++    print(f"\nArg {i}: {arg}")
++    print(f"  is_real: {arg.is_real}")
++    print(f"  is_imaginary: {arg.is_imaginary}")
++    print(f"  is_zero: {arg.is_zero}")
++
++# Let's see what happens in the _eval_is_zero method
++nz = []
++z = 0
++im_or_z = False
++im = False
++
++for a in e.args:
++    print(f"\nProcessing arg: {a}")
++    if a.is_real:
++        print(f"  {a} is real")
++        if a.is_zero:
++            z += 1
++            print(f"  {a} is zero, z = {z}")
++        elif a.is_zero is False:
++            nz.append(a)
++            print(f"  {a} is not zero, added to nz")
++        else:
++            print(f"  Could not determine if {a} is zero")
++            break
++    elif a.is_imaginary:
++        im = True
++        print(f"  {a} is imaginary, im = True")
++    else:
++        # Try to check if it's a mixed real/imaginary expression
++        # by multiplying by I and seeing if result is real
++        try:
++            multiplied = I * a
++            if multiplied.is_real:
++                im_or_z = True
++                print(f"  (I*{a}).is_real is True, im_or_z = True")
++            else:
++                print(f"  Could not classify {a}")
++                break
++        except:
++            print(f"  Error classifying {a}")
++            break
++
++print(f"\nResults:")
++print(f"z (zero count): {z}")
++print(f"nz (non-zero args): {nz}")
++print(f"im (has imaginary): {im}")
++print(f"im_or_z (has mixed): {im_or_z}")
++
++if z == len(e.args):
++    print("All args are zero, returning True")
++elif len(nz) == len(e.args):
++    print("All args are non-zero, returning None")
++else:
++    try:
++        b = Add(*nz)
++        print(f"b = Add(*nz): {b}")
++        print(f"b.is_zero: {b.is_zero}")
++        
++        if b.is_zero:
++            print("b.is_zero is True")
++            if not im_or_z and not im:
++                print("No imaginary parts, returning True")
++            if im and not im_or_z:
++                print("Has imaginary parts but no mixed, returning False - THIS IS THE BUG!")
++        if b.is_zero is False:
++            print("b.is_zero is False, returning False")
++    except Exception as ex:
++        print(f"Error creating Add(*nz): {ex}")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..e241040403
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,11 @@
++from sympy import I, simplify
++
++# Reproduce the issue described in the PR
++e = -2*I + (1 + I)**2
++print(f"Expression: {e}")
++print(f"e.is_zero: {e.is_zero}")
++print(f"simplify(e).is_zero: {simplify(e).is_zero}")
++print(f"simplify(e): {simplify(e)}")
++
++# Let's also check what the expression actually evaluates to
++print(f"e evaluates to: {e.evalf()}")
+diff --git a/sympy/core/add.py b/sympy/core/add.py
+index 83a5f2aedc..b0b0cb7297 100644
+--- a/sympy/core/add.py
++++ b/sympy/core/add.py
+@@ -558,10 +558,7 @@ def _eval_is_zero(self):
+             return None
+         b = self.func(*nz)
+         if b.is_zero:
+-            if not im_or_z and not im:
+-                return True
+-            if im and not im_or_z:
+-                return False
++            return True
+         if b.is_zero is False:
+             return False
+ 
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..5a6bbe2a44
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,37 @@
++from sympy import I, simplify, Add, Symbol, Integer
++
++def test_case(expr, expected_is_zero, description):
++    result = expr.is_zero
++    simplified_result = simplify(expr).is_zero
++    print(f"{description}:")
++    print(f"  Expression: {expr}")
++    print(f"  is_zero: {result}")
++    print(f"  simplify(expr).is_zero: {simplified_result}")
++    print(f"  Expected: {expected_is_zero}")
++    print(f"  PASS: {result == expected_is_zero}")
++    print()
++
++# Test the original issue
++test_case(-2*I + (1 + I)**2, True, "Original issue case")
++
++# Test other cases with complex numbers
++test_case(I - I, True, "Simple complex cancellation")
++test_case(2*I + 3*I - 5*I, True, "Multiple imaginary terms canceling")
++test_case(Integer(1) + I - Integer(1) - I, True, "Real and imaginary parts canceling")
++
++# Test cases that should return False
++test_case(I, False, "Single imaginary unit")
++test_case(Integer(1) + I, False, "Non-zero complex number")
++test_case(Integer(2)*I + Integer(1), False, "Non-zero complex with real and imaginary parts")
++
++# Test cases that should return None (cannot determine)
++x = Symbol('x')
++test_case(x + I - I, None, "Symbolic expression that simplifies to x")
++test_case(I*x - I*(x + 1), None, "Symbolic expression that cannot be determined to be zero")
++
++# Test real number cases
++test_case(Integer(1) - Integer(1), True, "Simple real cancellation")
++test_case(Integer(2) + Integer(3) - Integer(5), True, "Multiple real terms canceling")
++test_case(Integer(1), False, "Non-zero real number")
++
++print("All tests completed!")

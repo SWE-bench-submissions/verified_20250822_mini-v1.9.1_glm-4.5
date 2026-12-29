@@ -1,0 +1,127 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..c1e05ff5
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,16 @@
++import xarray as xr
++import numpy as np
++
++# Reproduce the issue from the PR description
++ds = xr.Dataset(coords={'a': np.array([0], dtype='i4')})
++original_dtype = ds['a'].values.dtype
++stacked_dtype = ds.stack(b=('a',))['a'].values.dtype
++
++print(f"Original dtype: {original_dtype}")
++print(f"Stacked dtype: {stacked_dtype}")
++print(f"Are they equal? {original_dtype == stacked_dtype}")
++
++# Let's also check what the MultiIndex looks like
++stacked = ds.stack(b=('a',))
++print(f"Stacked coordinate: {stacked['a']}")
++print(f"Stacked coordinate type: {type(stacked['a'])}")
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 00000000..fb0bf522
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,50 @@
++import xarray as xr
++import numpy as np
++
++def test_dtype_preservation():
++    """Test that stack preserves dtype for various integer types."""
++    
++    # Test different integer dtypes
++    int_dtypes = ['int8', 'int16', 'int32', 'int64', 'uint8', 'uint16', 'uint32', 'uint64']
++    
++    for dtype in int_dtypes:
++        print(f"\nTesting {dtype}:")
++        
++        # Create dataset with specific dtype
++        ds = xr.Dataset(coords={'a': np.array([0, 1, 2], dtype=dtype)})
++        original_dtype = ds['a'].values.dtype
++        
++        # Stack and check dtype preservation
++        stacked = ds.stack(b=('a',))
++        stacked_dtype = stacked['a'].values.dtype
++        
++        print(f"  Original dtype: {original_dtype}")
++        print(f"  Stacked dtype: {stacked_dtype}")
++        print(f"  Preserved: {original_dtype == stacked_dtype}")
++        
++        assert original_dtype == stacked_dtype, f"Dtype not preserved for {dtype}"
++    
++    # Test with multiple dimensions
++    print(f"\nTesting multiple dimensions:")
++    ds = xr.Dataset(coords={
++        'x': np.array([0, 1], dtype='int32'),
++        'y': np.array([10, 20, 30], dtype='int16')
++    })
++    
++    original_x_dtype = ds['x'].values.dtype
++    original_y_dtype = ds['y'].values.dtype
++    
++    stacked = ds.stack(z=('x', 'y'))
++    stacked_x_dtype = stacked['x'].values.dtype
++    stacked_y_dtype = stacked['y'].values.dtype
++    
++    print(f"  Original x dtype: {original_x_dtype}, stacked: {stacked_x_dtype}")
++    print(f"  Original y dtype: {original_y_dtype}, stacked: {stacked_y_dtype}")
++    
++    assert original_x_dtype == stacked_x_dtype, "x dtype not preserved"
++    assert original_y_dtype == stacked_y_dtype, "y dtype not preserved"
++    
++    print("\nAll tests passed!")
++
++if __name__ == "__main__":
++    test_dtype_preservation()
+diff --git a/test_float_dtypes.py b/test_float_dtypes.py
+new file mode 100644
+index 00000000..6f1b2be7
+--- /dev/null
++++ b/test_float_dtypes.py
+@@ -0,0 +1,30 @@
++import xarray as xr
++import numpy as np
++
++def test_float_dtype_preservation():
++    """Test that stack preserves dtype for float types."""
++    
++    # Test different float dtypes
++    float_dtypes = ['float16', 'float32', 'float64']
++    
++    for dtype in float_dtypes:
++        print(f"\nTesting {dtype}:")
++        
++        # Create dataset with specific dtype
++        ds = xr.Dataset(coords={'a': np.array([0.0, 1.5, 2.5], dtype=dtype)})
++        original_dtype = ds['a'].values.dtype
++        
++        # Stack and check dtype preservation
++        stacked = ds.stack(b=('a',))
++        stacked_dtype = stacked['a'].values.dtype
++        
++        print(f"  Original dtype: {original_dtype}")
++        print(f"  Stacked dtype: {stacked_dtype}")
++        print(f"  Preserved: {original_dtype == stacked_dtype}")
++        
++        assert original_dtype == stacked_dtype, f"Dtype not preserved for {dtype}"
++    
++    print("\nAll float dtype tests passed!")
++
++if __name__ == "__main__":
++    test_float_dtype_preservation()
+diff --git a/xarray/core/indexing.py b/xarray/core/indexing.py
+index ba937183..d216ddeb 100644
+--- a/xarray/core/indexing.py
++++ b/xarray/core/indexing.py
+@@ -1532,7 +1532,7 @@ class PandasMultiIndexingAdapter(PandasIndexingAdapter):
+ 
+     def __array__(self, dtype: DTypeLike = None) -> np.ndarray:
+         if self.level is not None:
+-            return self.array.get_level_values(self.level).values
++            return np.asarray(self.array.get_level_values(self.level).values, dtype=self.dtype)
+         else:
+             return super().__array__(dtype)
+ 

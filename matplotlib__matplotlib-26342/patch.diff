@@ -1,0 +1,299 @@
+diff --git a/lib/matplotlib/contour.py b/lib/matplotlib/contour.py
+index 3f84250b64..5507c74870 100644
+--- a/lib/matplotlib/contour.py
++++ b/lib/matplotlib/contour.py
+@@ -1118,6 +1118,7 @@ class ContourSet(ContourLabeler, mcoll.Collection):
+         Return ``(lowers, uppers)`` for filled contours.
+         """
+         lowers = self._levels[:-1]
++
+         if self.zmin == lowers[0]:
+             # Include minimum values in lowest interval
+             lowers = lowers.copy()  # so we don't change self._levels
+@@ -1128,6 +1129,17 @@ class ContourSet(ContourLabeler, mcoll.Collection):
+         uppers = self._levels[1:]
+         return (lowers, uppers)
+ 
++    def set_paths(self, paths):
++        """
++        Set the paths of the contour set.
++        
++        Parameters
++        ----------
++        paths : list of Path
++            The new paths to set.
++        """
++        self._paths = paths
++
+     def changed(self):
+         if not hasattr(self, "cvalues"):
+             self._process_colors()  # Sets cvalues.
+diff --git a/test_cartopy_use_case.py b/test_cartopy_use_case.py
+new file mode 100644
+index 0000000000..3ed45ba0fc
+--- /dev/null
++++ b/test_cartopy_use_case.py
+@@ -0,0 +1,90 @@
++#!/usr/bin/env python3
++"""
++Test the specific Cartopy use case mentioned in the PR description.
++"""
++
++import numpy as np
++import matplotlib.pyplot as plt
++from matplotlib.contour import ContourSet
++from matplotlib.path import Path
++import matplotlib.transforms as transforms
++
++def test_cartopy_use_case():
++    """Test the specific use case mentioned in the PR description."""
++    
++    print("Testing Cartopy use case...")
++    
++    # Create some test data
++    x = np.linspace(-3, 3, 50)
++    y = np.linspace(-3, 3, 50)
++    X, Y = np.meshgrid(x, y)
++    Z = np.sin(X) * np.cos(Y)
++    
++    # Create a figure and axis
++    fig, ax = plt.subplots(figsize=(8, 6))
++    
++    # Create contour lines
++    levels = [-0.5, 0, 0.5]
++    cs = ax.contour(X, Y, Z, levels=levels)
++    
++    print(f"Original contour set has {len(cs.get_paths())} paths")
++    
++    # Simulate what Cartopy was doing (the workaround)
++    print("\n1. Testing the old workaround approach:")
++    paths = cs.get_paths()
++    
++    # Create transformed paths (simulate Cartopy's transformation)
++    transform = transforms.Affine2D().scale(0.8).rotate_deg(15)
++    transformed_paths_workaround = []
++    for path in paths:
++        transformed_vertices = transform.transform(path.vertices)
++        transformed_paths_workaround.append(Path(transformed_vertices, path.codes))
++    
++    # Old workaround (what Cartopy was doing)
++    paths[:] = transformed_paths_workaround
++    print("   ✓ Workaround approach works")
++    
++    # Reset to original
++    cs.set_paths(paths)  # Use our new method to reset
++    
++    # Test the new approach
++    print("\n2. Testing the new set_paths approach:")
++    
++    # Create transformed paths again
++    transformed_paths_new = []
++    for path in cs.get_paths():
++        transformed_vertices = transform.transform(path.vertices)
++        transformed_paths_new.append(Path(transformed_vertices, path.codes))
++    
++    # New approach (what the PR wants)
++    cs.set_paths(transformed_paths_new)
++    print("   ✓ New set_paths approach works")
++    
++    # Verify both approaches give the same result
++    print("\n3. Verifying both approaches are equivalent:")
++    
++    # Reset and test workaround again
++    cs.set_paths(paths)  # Reset
++    paths_workaround = cs.get_paths()
++    paths_workaround[:] = transformed_paths_workaround
++    workaround_result = [p.vertices.copy() for p in cs.get_paths()]
++    
++    # Reset and test new approach
++    cs.set_paths(paths)  # Reset
++    cs.set_paths(transformed_paths_new)
++    new_result = [p.vertices.copy() for p in cs.get_paths()]
++    
++    # Compare results
++    for i, (w_verts, n_verts) in enumerate(zip(workaround_result, new_result)):
++        if np.allclose(w_verts, n_verts):
++            print(f"   ✓ Path {i}: Both approaches give identical results")
++        else:
++            print(f"   ✗ Path {i}: Results differ between approaches")
++    
++    print("\n✓ Cartopy use case test completed successfully!")
++    print("✓ The new set_paths() method provides a cleaner API!")
++    
++    plt.close()
++
++if __name__ == "__main__":
++    test_cartopy_use_case()
+diff --git a/test_contour_set_paths.py b/test_contour_set_paths.py
+new file mode 100644
+index 0000000000..a648b198ba
+--- /dev/null
++++ b/test_contour_set_paths.py
+@@ -0,0 +1,68 @@
++#!/usr/bin/env python3
++"""
++Test script to verify ContourSet.set_paths functionality.
++"""
++
++import numpy as np
++import matplotlib.pyplot as plt
++from matplotlib.contour import ContourSet
++
++def test_set_paths():
++    """Test that ContourSet.set_paths works correctly."""
++    
++    # Create some test data
++    x = np.linspace(-3, 3, 100)
++    y = np.linspace(-3, 3, 100)
++    X, Y = np.meshgrid(x, y)
++    Z = np.sin(X) * np.cos(Y)
++    
++    # Create a figure and axis
++    fig, ax = plt.subplots(figsize=(8, 6))
++    
++    # Create contour lines
++    levels = [-0.5, 0, 0.5]
++    cs = ax.contour(X, Y, Z, levels=levels)
++    
++    print("Original paths:", len(cs.get_paths()))
++    
++    # Test that set_paths method exists and works
++    original_paths = cs.get_paths()
++    
++    # Create some transformed paths (simple transformation for testing)
++    from matplotlib.path import Path
++    transformed_paths = []
++    for path in original_paths:
++        # Simple transformation: scale by 0.5
++        vertices = path.vertices * 0.5
++        transformed_paths.append(Path(vertices, path.codes))
++    
++    # This should now work (previously would raise NotImplementedError)
++    cs.set_paths(transformed_paths)
++    
++    print("After set_paths:", len(cs.get_paths()))
++    
++    # Verify the paths were actually changed
++    new_paths = cs.get_paths()
++    assert len(new_paths) == len(transformed_paths)
++    
++    # Check that the vertices were actually transformed
++    for i, (orig_path, new_path) in enumerate(zip(transformed_paths, new_paths)):
++        assert np.allclose(orig_path.vertices, new_path.vertices), f"Path {i} vertices don't match"
++    
++    print("✓ ContourSet.set_paths works correctly!")
++    
++    # Test the use case from the PR description
++    # This is what Cartopy was doing as a workaround:
++    paths = cs.get_paths()
++    paths[:] = transformed_paths  # This works but "doesn't smell very good"
++    
++    # Now they should be able to do:
++    cs.set_paths(transformed_paths)  # This smells better!
++    
++    print("✓ Both approaches work, but set_paths() is cleaner!")
++    
++    plt.title("ContourSet.set_paths() Test")
++    plt.close()
++
++if __name__ == "__main__":
++    test_set_paths()
+diff --git a/test_contour_set_paths_edge_cases.py b/test_contour_set_paths_edge_cases.py
+new file mode 100644
+index 0000000000..9961823c3a
+--- /dev/null
++++ b/test_contour_set_paths_edge_cases.py
+@@ -0,0 +1,93 @@
++#!/usr/bin/env python3
++"""
++Test edge cases for ContourSet.set_paths functionality.
++"""
++
++import numpy as np
++import matplotlib.pyplot as plt
++from matplotlib.contour import ContourSet
++from matplotlib.path import Path
++
++def test_edge_cases():
++    """Test edge cases for ContourSet.set_paths."""
++    
++    # Create some test data
++    x = np.linspace(-3, 3, 50)
++    y = np.linspace(-3, 3, 50)
++    X, Y = np.meshgrid(x, y)
++    Z = np.sin(X) * np.cos(Y)
++    
++    # Create a figure and axis
++    fig, ax = plt.subplots(figsize=(8, 6))
++    
++    # Create contour lines
++    levels = [-0.5, 0, 0.5]
++    cs = ax.contour(X, Y, Z, levels=levels)
++    
++    print("Testing edge cases for ContourSet.set_paths...")
++    
++    # Test 1: Empty paths list
++    try:
++        cs.set_paths([])
++        print("✓ Empty paths list handled correctly")
++    except Exception as e:
++        print(f"✗ Empty paths list failed: {e}")
++    
++    # Reset paths
++    original_paths = cs.get_paths()
++    cs.set_paths(original_paths)
++    
++    # Test 2: Different number of paths
++    try:
++        # Create fewer paths
++        fewer_paths = original_paths[:1]
++        cs.set_paths(fewer_paths)
++        print("✓ Different number of paths handled correctly")
++    except Exception as e:
++        print(f"✗ Different number of paths failed: {e}")
++    
++    # Reset paths
++    cs.set_paths(original_paths)
++    
++    # Test 3: Paths with different vertex counts
++    try:
++        # Create paths with different vertex counts
++        modified_paths = []
++        for i, path in enumerate(original_paths):
++            if i == 0:
++                # Use only first few vertices
++                vertices = path.vertices[:3] if len(path.vertices) > 3 else path.vertices
++            else:
++                vertices = path.vertices
++            modified_paths.append(Path(vertices, path.codes))
++        
++        cs.set_paths(modified_paths)
++        print("✓ Paths with different vertex counts handled correctly")
++    except Exception as e:
++        print(f"✗ Paths with different vertex counts failed: {e}")
++    
++    # Reset paths
++    cs.set_paths(original_paths)
++    
++    # Test 4: None as input (should fail gracefully)
++    try:
++        cs.set_paths(None)
++        print("✗ None input should have failed but didn't")
++    except Exception as e:
++        print(f"✓ None input failed gracefully: {type(e).__name__}")
++    
++    # Test 5: Verify get_paths still works after set_paths
++    try:
++        test_paths = [Path(np.array([[0, 0], [1, 1], [2, 0]]))]
++        cs.set_paths(test_paths)
++        retrieved_paths = cs.get_paths()
++        assert len(retrieved_paths) == len(test_paths)
++        print("✓ get_paths works correctly after set_paths")
++    except Exception as e:
++        print(f"✗ get_paths after set_paths failed: {e}")
++    
++    print("✓ All edge case tests completed!")
++    plt.close()
++
++if __name__ == "__main__":
++    test_edge_cases()

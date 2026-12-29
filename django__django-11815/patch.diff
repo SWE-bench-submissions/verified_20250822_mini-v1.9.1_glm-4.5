@@ -1,0 +1,156 @@
+diff --git a/comprehensive_enum_test.py b/comprehensive_enum_test.py
+new file mode 100644
+index 0000000000..f516bea1fe
+--- /dev/null
++++ b/comprehensive_enum_test.py
+@@ -0,0 +1,66 @@
++#!/usr/bin/env python
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        'test_app',
++    ],
++    USE_TZ=True,
++)
++
++django.setup()
++
++from enum import Enum
++from django.utils.translation import gettext_lazy as _
++from django.db import models
++from django.db.migrations.writer import MigrationWriter
++
++# Test different enum scenarios
++class Status(Enum):
++    GOOD = _('Good')  # Translatable value
++    BAD = _('Bad')    # Translatable value
++    UNKNOWN = 'Unknown'  # Non-translatable string value
++    NUMBER = 42      # Numeric value
++    
++    def __str__(self):
++        return self.name
++
++class SimpleEnum(Enum):
++    OPTION_A = 'A'
++    OPTION_B = 'B'
++
++def test_enum_serialization(enum_value, description):
++    field = models.CharField(default=enum_value, max_length=128)
++    serialized, imports = MigrationWriter.serialize(field)
++    print(f"{description}:")
++    print(f"  Serialized: {serialized}")
++    print(f"  Uses enum name: {'YES' if enum_value.name in serialized else 'NO'}")
++    print(f"  Uses bracket notation: {'YES' if '[' in serialized and ']' in serialized else 'NO'}")
++    print()
++
++print("=== Comprehensive Enum Serialization Test ===")
++print()
++
++test_enum_serialization(Status.GOOD, "Status.GOOD (translatable)")
++test_enum_serialization(Status.BAD, "Status.BAD (translatable)")
++test_enum_serialization(Status.UNKNOWN, "Status.UNKNOWN (string value)")
++test_enum_serialization(Status.NUMBER, "Status.NUMBER (numeric value)")
++test_enum_serialization(SimpleEnum.OPTION_A, "SimpleEnum.OPTION_A")
++test_enum_serialization(SimpleEnum.OPTION_B, "SimpleEnum.OPTION_B")
++
++print("=== Test Summary ===")
++print("All enum values should be serialized using enum names with bracket notation.")
++print("This ensures migrations work correctly even when enum values are translated.")
+diff --git a/django/db/migrations/serializer.py b/django/db/migrations/serializer.py
+index 27b5cbd379..4622b0fcd8 100644
+--- a/django/db/migrations/serializer.py
++++ b/django/db/migrations/serializer.py
+@@ -120,9 +120,9 @@ class EnumSerializer(BaseSerializer):
+     def serialize(self):
+         enum_class = self.value.__class__
+         module = enum_class.__module__
+-        v_string, v_imports = serializer_factory(self.value.value).serialize()
++        v_string, v_imports = serializer_factory(self.value.name).serialize()
+         imports = {'import %s' % module, *v_imports}
+-        return "%s.%s(%s)" % (module, enum_class.__name__, v_string), imports
++        return "%s.%s[%s]" % (module, enum_class.__name__, v_string), imports
+ 
+ 
+ class FloatSerializer(BaseSimpleSerializer):
+diff --git a/test_app/__init__.py b/test_app/__init__.py
+new file mode 100644
+index 0000000000..a9148692ab
+--- /dev/null
++++ b/test_app/__init__.py
+@@ -0,0 +1 @@
++# Test app for enum migration issue
+diff --git a/test_enum_issue.py b/test_enum_issue.py
+new file mode 100644
+index 0000000000..6d638f6458
+--- /dev/null
++++ b/test_enum_issue.py
+@@ -0,0 +1,55 @@
++#!/usr/bin/env python
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        'test_app',
++    ],
++    USE_TZ=True,
++)
++
++django.setup()
++
++from enum import Enum
++from django.utils.translation import gettext_lazy as _
++from django.db import models
++from django.db.migrations.writer import MigrationWriter
++
++# Create a test enum similar to the PR description
++class Status(Enum):
++    GOOD = _('Good')  # 'Good' will be translated
++    BAD = _('Bad')    # 'Bad' will be translated
++    
++    def __str__(self):
++        return self.name
++
++# Create a test field with enum default
++field = models.CharField(default=Status.GOOD, max_length=128)
++
++# Test the current serialization
++writer = MigrationWriter
++serialized, imports = writer.serialize(field)
++
++print("Current serialization:")
++print(f"Field: {serialized}")
++print(f"Imports: {imports}")
++print()
++
++# This shows the problem - it will serialize as Status('Good') 
++# instead of Status['GOOD']
++print("Problem: The serialized code uses enum value instead of enum name")
++print("Expected: models.CharField(default=Status['GOOD'], max_length=128)")
++print("Actual:   ", serialized.replace("models.", ""))

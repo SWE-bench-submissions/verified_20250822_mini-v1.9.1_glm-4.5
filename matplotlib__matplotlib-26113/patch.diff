@@ -1,0 +1,144 @@
+diff --git a/lib/matplotlib/axes/_axes.py b/lib/matplotlib/axes/_axes.py
+index 5369eadbde..46fb698522 100644
+--- a/lib/matplotlib/axes/_axes.py
++++ b/lib/matplotlib/axes/_axes.py
+@@ -5014,7 +5014,7 @@ default: :rc:`scatter.edgecolors`
+             if mincnt is None:
+                 mincnt = 0
+             accum = np.array(
+-                [reduce_C_function(acc) if len(acc) > mincnt else np.nan
++                [reduce_C_function(acc) if len(acc) >= mincnt else np.nan
+                  for Cs_at_i in [Cs_at_i1, Cs_at_i2]
+                  for acc in Cs_at_i[1:]],  # [1:] drops out-of-range points.
+                 float)
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..2dab0792a5
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,43 @@
++from matplotlib import pyplot
++import numpy as np
++
++np.random.seed(42)
++
++X, Y = np.random.multivariate_normal([0.0, 0.0], [[1.0, 0.1], [0.1, 1.0]], size=250).T
++Z = np.ones_like(X)
++
++extent = [-3., 3., -3., 3.]
++gridsize = (7, 7)
++
++print("Testing hexbin mincnt behavior...")
++
++# Test case 1: mincnt=1, no C argument
++fig, ax = pyplot.subplots(1, 1)
++hb1 = ax.hexbin(X, Y, mincnt=1, extent=extent, gridsize=gridsize, linewidth=0.0, cmap='Blues')
++count1 = len(hb1.get_array())
++print(f"mincnt=1, no C: {count1} hexagons displayed")
++pyplot.close(fig)
++
++# Test case 2: mincnt=1, C argument specified
++fig, ax = pyplot.subplots(1, 1)
++hb2 = ax.hexbin(X, Y, C=Z, reduce_C_function=np.sum, mincnt=1, extent=extent, gridsize=gridsize, linewidth=0.0, cmap='Blues')
++count2 = len(hb2.get_array())
++print(f"mincnt=1, with C: {count2} hexagons displayed")
++pyplot.close(fig)
++
++# Test case 3: mincnt=0, C argument specified
++fig, ax = pyplot.subplots(1, 1)
++hb3 = ax.hexbin(X, Y, C=Z, reduce_C_function=np.sum, mincnt=0, extent=extent, gridsize=gridsize, linewidth=0.0, cmap='Blues')
++count3 = len(hb3.get_array())
++print(f"mincnt=0, with C: {count3} hexagons displayed")
++pyplot.close(fig)
++
++print(f"\nInconsistency detected:")
++print(f"- mincnt=1 without C: {count1} hexagons")
++print(f"- mincnt=1 with C: {count2} hexagons (should be same as above)")
++print(f"- mincnt=0 with C: {count3} hexagons (same as mincnt=1 without C)")
++
++if count1 != count2:
++    print("\nBUG CONFIRMED: mincnt behavior is inconsistent!")
++else:
++    print("\nNo inconsistency found.")
+diff --git a/test_fix_comprehensive.py b/test_fix_comprehensive.py
+new file mode 100644
+index 0000000000..3cf5f80bd6
+--- /dev/null
++++ b/test_fix_comprehensive.py
+@@ -0,0 +1,76 @@
++from matplotlib import pyplot
++import numpy as np
++
++np.random.seed(42)
++
++X, Y = np.random.multivariate_normal([0.0, 0.0], [[1.0, 0.1], [0.1, 1.0]], size=250).T
++Z = np.ones_like(X)
++
++extent = [-3., 3., -3., 3.]
++gridsize = (7, 7)
++
++print("Comprehensive test of hexbin mincnt behavior after fix...")
++
++test_cases = [
++    ("mincnt=None, no C", {"mincnt": None, "C": None}),
++    ("mincnt=None, with C", {"mincnt": None, "C": Z}),
++    ("mincnt=0, no C", {"mincnt": 0, "C": None}),
++    ("mincnt=0, with C", {"mincnt": 0, "C": Z}),
++    ("mincnt=1, no C", {"mincnt": 1, "C": None}),
++    ("mincnt=1, with C", {"mincnt": 1, "C": Z}),
++    ("mincnt=2, no C", {"mincnt": 2, "C": None}),
++    ("mincnt=2, with C", {"mincnt": 2, "C": Z}),
++    ("mincnt=5, no C", {"mincnt": 5, "C": None}),
++    ("mincnt=5, with C", {"mincnt": 5, "C": Z}),
++]
++
++results = {}
++for name, params in test_cases:
++    fig, ax = pyplot.subplots(1, 1)
++    kwargs = {"extent": extent, "gridsize": gridsize, "linewidth": 0.0, "cmap": 'Blues'}
++    if params["C"] is not None:
++        kwargs.update({"C": params["C"], "reduce_C_function": np.sum})
++    if params["mincnt"] is not None:
++        kwargs["mincnt"] = params["mincnt"]
++    
++    hb = ax.hexbin(X, Y, **kwargs)
++    count = len(hb.get_array())
++    results[name] = count
++    pyplot.close(fig)
++
++print("\nResults:")
++for name, count in results.items():
++    print(f"{name}: {count} hexagons")
++
++print("\nConsistency check:")
++for mincnt_val in [None, 0, 1, 2, 5]:
++    no_c_key = f"mincnt={mincnt_val}, no C"
++    with_c_key = f"mincnt={mincnt_val}, with C"
++    if no_c_key in results and with_c_key in results:
++        no_c_count = results[no_c_key]
++        with_c_count = results[with_c_key]
++        if no_c_count == with_c_count:
++            print(f"✓ mincnt={mincnt_val}: Consistent ({no_c_count} hexagons)")
++        else:
++            print(f"✗ mincnt={mincnt_val}: Inconsistent (no C: {no_c_count}, with C: {with_c_count})")
++
++print("\nExpected behavior check:")
++# mincnt=None should show all hexagons (most)
++# mincnt=0 should show all hexagons with data (fewer than None)
++# mincnt=1 should show hexagons with at least 1 point (fewer than 0)
++# mincnt=2 should show hexagons with at least 2 points (fewer than 1)
++# mincnt=5 should show hexagons with at least 5 points (fewer than 2)
++
++none_count = results["mincnt=None, no C"]
++zero_count = results["mincnt=0, no C"]
++one_count = results["mincnt=1, no C"]
++two_count = results["mincnt=2, no C"]
++five_count = results["mincnt=5, no C"]
++
++if none_count >= zero_count >= one_count >= two_count >= five_count:
++    print("✓ Expected decreasing pattern: None >= 0 >= 1 >= 2 >= 5")
++else:
++    print("✗ Unexpected pattern in hexagon counts")
++    print(f"  None: {none_count}, 0: {zero_count}, 1: {one_count}, 2: {two_count}, 5: {five_count}")
++
++print("\nTest completed!")

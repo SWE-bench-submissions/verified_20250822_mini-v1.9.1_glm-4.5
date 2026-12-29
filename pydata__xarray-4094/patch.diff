@@ -1,0 +1,244 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 00000000..92700232
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,95 @@
++import numpy as np
++import xarray as xr
++
++def test_single_dim_variables():
++    """Test the original issue case with single-dimension variables"""
++    print("=== Test 1: Single-dimension variables ===")
++    arr = xr.DataArray(
++         np.arange(3),
++         coords=[("x", [0, 1, 2])],
++     )
++    data = xr.Dataset({"a": arr, "b": arr})
++    print("Original dataset:")
++    print(data)
++    
++    stacked = data.to_stacked_array('y', sample_dims=['x'])
++    print("\nStacked array:")
++    print(stacked)
++    
++    try:
++        unstacked = stacked.to_unstacked_dataset('y')
++        print("\nUnstacked dataset:")
++        print(unstacked)
++        success = data.identical(unstacked)
++        print(f"\nSUCCESS: Roundtrip worked! Identical: {success}")
++        return success
++    except Exception as e:
++        print(f"\nERROR: {e}")
++        return False
++
++def test_multi_dim_variables():
++    """Test with multi-dimension variables to ensure we didn't break existing functionality"""
++    print("\n=== Test 2: Multi-dimension variables ===")
++    arr = xr.DataArray(
++         np.arange(6).reshape(2, 3),
++         coords=[("x", [0, 1]), ("z", [0, 1, 2])],
++     )
++    data = xr.Dataset({"a": arr, "b": arr})
++    print("Original dataset:")
++    print(data)
++    
++    stacked = data.to_stacked_array('y', sample_dims=['x'])
++    print("\nStacked array:")
++    print(stacked)
++    
++    try:
++        unstacked = stacked.to_unstacked_dataset('y')
++        print("\nUnstacked dataset:")
++        print(unstacked)
++        success = data.identical(unstacked)
++        print(f"\nSUCCESS: Roundtrip worked! Identical: {success}")
++        return success
++    except Exception as e:
++        print(f"\nERROR: {e}")
++        return False
++
++def test_mixed_dimensions():
++    """Test with variables having different dimensions"""
++    print("\n=== Test 3: Mixed dimensions ===")
++    arr1 = xr.DataArray(
++         np.arange(3),
++         coords=[("x", [0, 1, 2])],
++     )
++    arr2 = xr.DataArray(
++         np.arange(6).reshape(2, 3),
++         coords=[("x", [0, 1]), ("z", [0, 1, 2])],
++     )
++    data = xr.Dataset({"a": arr1, "b": arr2})
++    print("Original dataset:")
++    print(data)
++    
++    stacked = data.to_stacked_array('y', sample_dims=['x'])
++    print("\nStacked array:")
++    print(stacked)
++    
++    try:
++        unstacked = stacked.to_unstacked_dataset('y')
++        print("\nUnstacked dataset:")
++        print(unstacked)
++        success = data.identical(unstacked)
++        print(f"\nSUCCESS: Roundtrip worked! Identical: {success}")
++        return success
++    except Exception as e:
++        print(f"\nERROR: {e}")
++        return False
++
++# Run all tests
++test1_result = test_single_dim_variables()
++test2_result = test_multi_dim_variables()
++test3_result = test_mixed_dimensions()
++
++print(f"\n=== Summary ===")
++print(f"Test 1 (single-dim): {'PASS' if test1_result else 'FAIL'}")
++print(f"Test 2 (multi-dim): {'PASS' if test2_result else 'FAIL'}")
++print(f"Test 3 (mixed-dim): {'PASS' if test3_result else 'FAIL'}")
++print(f"All tests passed: {test1_result and test2_result and test3_result}")
+diff --git a/debug_issue.py b/debug_issue.py
+new file mode 100644
+index 00000000..335a96b0
+--- /dev/null
++++ b/debug_issue.py
+@@ -0,0 +1,53 @@
++import numpy as np
++import xarray as xr
++import pandas as pd
++
++# Reproduce the issue from the PR description
++arr = xr.DataArray(
++     np.arange(3),
++     coords=[("x", [0, 1, 2])],
++ )
++data = xr.Dataset({"a": arr, "b": arr})
++print("Original dataset:")
++print(data)
++
++stacked = data.to_stacked_array('y', sample_dims=['x'])
++print("\nStacked array:")
++print(stacked)
++print("\nStacked array indexes:")
++print(stacked.indexes)
++print("\nStacked array coords:")
++print(stacked.coords)
++
++# Let's manually step through the to_unstacked_dataset process
++dim = 'y'
++idx = stacked.indexes[dim]
++print(f"\nIndex for dim '{dim}': {idx}")
++print(f"Index type: {type(idx)}")
++print(f"Index levels: {idx.levels}")
++print(f"Index names: {idx.names}")
++
++level_number = idx._get_level_number(0)  # level=0
++variables = idx.levels[level_number]
++variable_dim = idx.names[level_number]
++print(f"\nLevel {level_number}: variables={variables}, variable_dim={variable_dim}")
++
++# Try to manually create the data_dict
++data_dict = {}
++for k in variables:
++    print(f"\nSelecting variable '{k}' with dim '{variable_dim}'")
++    selected = stacked.sel({variable_dim: k})
++    print(f"Selected: {selected}")
++    squeezed = selected.squeeze(drop=True)
++    print(f"Squeezed: {squeezed}")
++    data_dict[k] = squeezed
++
++print(f"\nData dict: {data_dict}")
++
++# Try to create the dataset
++try:
++    result = xr.Dataset(data_dict)
++    print("\nSUCCESS: Dataset created successfully")
++    print(result)
++except Exception as e:
++    print(f"\nERROR creating dataset: {e}")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..707c2528
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,23 @@
++import numpy as np
++import xarray as xr
++
++# Reproduce the issue from the PR description
++arr = xr.DataArray(
++     np.arange(3),
++     coords=[("x", [0, 1, 2])],
++ )
++data = xr.Dataset({"a": arr, "b": arr})
++print("Original dataset:")
++print(data)
++
++stacked = data.to_stacked_array('y', sample_dims=['x'])
++print("\nStacked array:")
++print(stacked)
++
++try:
++    unstacked = stacked.to_unstacked_dataset('y')
++    print("\nUnstacked dataset:")
++    print(unstacked)
++    print("\nSUCCESS: Roundtrip worked!")
++except Exception as e:
++    print(f"\nERROR: {e}")
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 00000000..0390bf13
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,33 @@
++import sys
++import importlib
++
++# Force reload of xarray modules
++if 'xarray' in sys.modules:
++    importlib.reload(sys.modules['xarray'])
++    importlib.reload(sys.modules['xarray.core'])
++    importlib.reload(sys.modules['xarray.core.dataarray'])
++
++import numpy as np
++import xarray as xr
++
++# Reproduce the issue from the PR description
++arr = xr.DataArray(
++     np.arange(3),
++     coords=[("x", [0, 1, 2])],
++ )
++data = xr.Dataset({"a": arr, "b": arr})
++print("Original dataset:")
++print(data)
++
++stacked = data.to_stacked_array('y', sample_dims=['x'])
++print("\nStacked array:")
++print(stacked)
++
++try:
++    unstacked = stacked.to_unstacked_dataset('y')
++    print("\nUnstacked dataset:")
++    print(unstacked)
++    print("\nSUCCESS: Roundtrip worked!")
++    print(f"Original and unstacked are identical: {data.identical(unstacked)}")
++except Exception as e:
++    print(f"\nERROR: {e}")
+diff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py
+index b0df8749..2c2b660a 100644
+--- a/xarray/core/dataarray.py
++++ b/xarray/core/dataarray.py
+@@ -1961,7 +1961,10 @@ class DataArray(AbstractArray, DataWithCoords):
+         # pull variables out of datarray
+         data_dict = {}
+         for k in variables:
+-            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)
++            result = self.sel({variable_dim: k}).squeeze(drop=True)
++            if dim in result.coords:
++                result = result.drop(dim)
++            data_dict[k] = result
+ 
+         # unstacked dataset
+         return Dataset(data_dict)

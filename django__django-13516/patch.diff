@@ -1,0 +1,325 @@
+diff --git a/django/core/management/base.py b/django/core/management/base.py
+index e6cbf8c64f..7db6a9cdd2 100644
+--- a/django/core/management/base.py
++++ b/django/core/management/base.py
+@@ -149,6 +149,9 @@ class OutputWrapper(TextIOBase):
+             msg += ending
+         style_func = style_func or self.style_func
+         self._out.write(style_func(msg))
++    def flush(self):
++        if hasattr(self._out, "flush"):
++            self._out.flush()
+ 
+ 
+ class BaseCommand:
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..2b4f10fa92
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,56 @@
++#!/usr/bin/env python3
++import sys
++import os
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'django'))
++
++from io import StringIO, TextIOBase
++from django.core.management.base import OutputWrapper
++
++print("=== Testing edge cases ===")
++
++# Test 1: OutputWrapper with a stream that doesn't have flush()
++class NoFlushStream:
++    def __init__(self):
++        self.content = ""
++    
++    def write(self, msg):
++        self.content += msg
++
++print("\n1. Testing with stream that has no flush() method:")
++no_flush_stream = NoFlushStream()
++wrapper1 = OutputWrapper(no_flush_stream)
++wrapper1.write("Test")
++try:
++    wrapper1.flush()
++    print("   ✓ flush() worked (delegation failed gracefully)")
++except AttributeError as e:
++    print(f"   ✗ AttributeError: {e}")
++
++# Test 2: Multiple flush calls
++print("\n2. Testing multiple flush calls:")
++test_output = StringIO()
++wrapper2 = OutputWrapper(test_output)
++wrapper2.write("Line 1")
++wrapper2.flush()
++wrapper2.write("Line 2")
++wrapper2.flush()
++wrapper2.flush()  # Extra flush
++print(f"   Content: {repr(test_output.getvalue())}")
++
++# Test 3: Flush with empty buffer
++print("\n3. Testing flush with no prior writes:")
++test_output3 = StringIO()
++wrapper3 = OutputWrapper(test_output3)
++wrapper3.flush()  # Flush before any writes
++wrapper3.write("After flush")
++wrapper3.flush()
++print(f"   Content: {repr(test_output3.getvalue())}")
++
++# Test 4: Verify inheritance still works
++print("\n4. Testing TextIOBase inheritance:")
++wrapper4 = OutputWrapper(StringIO())
++print(f"   Is instance of TextIOBase: {isinstance(wrapper4, TextIOBase)}")
++print(f"   Has write method: {hasattr(wrapper4, 'write')}")
++print(f"   Has flush method: {hasattr(wrapper4, 'flush')}")
++
++print("\n=== Edge case testing completed! ===")
+diff --git a/test_edge_cases_simple.py b/test_edge_cases_simple.py
+new file mode 100644
+index 0000000000..785fd3786c
+--- /dev/null
++++ b/test_edge_cases_simple.py
+@@ -0,0 +1,56 @@
++#!/usr/bin/env python3
++import sys
++import os
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'django'))
++
++from io import StringIO, TextIOBase
++from django.core.management.base import OutputWrapper
++
++print("=== Testing edge cases ===")
++
++# Test 1: OutputWrapper with a stream that doesn't have flush()
++class NoFlushStream:
++    def __init__(self):
++        self.content = ""
++    
++    def write(self, msg):
++        self.content += msg
++
++print("\n1. Testing with stream that has no flush() method:")
++no_flush_stream = NoFlushStream()
++wrapper1 = OutputWrapper(no_flush_stream)
++wrapper1.write("Test")
++try:
++    wrapper1.flush()
++    print("   SUCCESS: flush() worked (delegation failed gracefully)")
++except AttributeError as e:
++    print(f"   FAILED: AttributeError: {e}")
++
++# Test 2: Multiple flush calls
++print("\n2. Testing multiple flush calls:")
++test_output = StringIO()
++wrapper2 = OutputWrapper(test_output)
++wrapper2.write("Line 1")
++wrapper2.flush()
++wrapper2.write("Line 2")
++wrapper2.flush()
++wrapper2.flush()  # Extra flush
++print(f"   Content: {repr(test_output.getvalue())}")
++
++# Test 3: Flush with empty buffer
++print("\n3. Testing flush with no prior writes:")
++test_output3 = StringIO()
++wrapper3 = OutputWrapper(test_output3)
++wrapper3.flush()  # Flush before any writes
++wrapper3.write("After flush")
++wrapper3.flush()
++print(f"   Content: {repr(test_output3.getvalue())}")
++
++# Test 4: Verify inheritance still works
++print("\n4. Testing TextIOBase inheritance:")
++wrapper4 = OutputWrapper(StringIO())
++print(f"   Is instance of TextIOBase: {isinstance(wrapper4, TextIOBase)}")
++print(f"   Has write method: {hasattr(wrapper4, 'write')}")
++print(f"   Has flush method: {hasattr(wrapper4, 'flush')}")
++
++print("\n=== Edge case testing completed! ===")
+diff --git a/test_flush_fix.py b/test_flush_fix.py
+new file mode 100644
+index 0000000000..6d5e4fe473
+--- /dev/null
++++ b/test_flush_fix.py
+@@ -0,0 +1,57 @@
++#!/usr/bin/env python3
++import sys
++import os
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'django'))
++
++from io import StringIO, TextIOBase
++from django.core.management.base import OutputWrapper
++
++print("=== Testing OutputWrapper flush() fix ===")
++
++# Test with a StringIO that we can check
++test_output = StringIO()
++wrapper = OutputWrapper(test_output)
++
++print("1. Writing to wrapper...")
++wrapper.write("Hello")
++print(f"   Output buffer content: '{test_output.getvalue()}'")
++
++print("2. Flushing wrapper...")
++wrapper.flush()
++print(f"   Output buffer content: '{test_output.getvalue()}'")
++
++print("3. Writing more content...")
++wrapper.write("World")
++print(f"   Output buffer content: '{test_output.getvalue()}'")
++
++print("4. Flushing again...")
++wrapper.flush()
++print(f"   Output buffer content: '{test_output.getvalue()}'")
++
++# Test that flush() is properly delegated
++print("\n=== Testing flush() delegation ===")
++class MockStream:
++    def __init__(self):
++        self.flush_called = False
++        self.content = ""
++    
++    def write(self, msg):
++        self.content += msg
++    
++    def flush(self):
++        self.flush_called = True
++        print("   MockStream.flush() was called!")
++
++mock_stream = MockStream()
++wrapper2 = OutputWrapper(mock_stream)
++
++print("Writing to wrapper with mock stream...")
++wrapper2.write("Test message")
++print(f"   Mock stream content: '{mock_stream.content}'")
++print(f"   Flush called before: {mock_stream.flush_called}")
++
++print("Flushing wrapper...")
++wrapper2.flush()
++print(f"   Flush called after: {mock_stream.flush_called}")
++
++print("\n=== Test completed successfully! ===")
+diff --git a/test_flush_issue.py b/test_flush_issue.py
+new file mode 100644
+index 0000000000..da689e3b7a
+--- /dev/null
++++ b/test_flush_issue.py
+@@ -0,0 +1,56 @@
++#!/usr/bin/env python3
++import sys
++from io import StringIO
++
++# Simulate the current OutputWrapper implementation
++class OutputWrapper:
++    def __init__(self, out, ending='\n'):
++        self._out = out
++        self.ending = ending
++
++    def __getattr__(self, name):
++        return getattr(self._out, name)
++
++    def write(self, msg='', ending=None):
++        ending = self.ending if ending is None else ending
++        if ending and not msg.endswith(ending):
++            msg += ending
++        self._out.write(msg)
++
++# Test the issue
++print("=== Testing current OutputWrapper (with TextIOBase inheritance) ===")
++# This simulates what Django does
++from io import TextIOBase
++
++class OutputWrapperWithInheritance(TextIOBase):
++    def __init__(self, out, ending='\n'):
++        self._out = out
++        self.ending = ending
++
++    def __getattr__(self, name):
++        return getattr(self._out, name)
++
++    def write(self, msg='', ending=None):
++        ending = self.ending if ending is None else ending
++        if ending and not msg.endswith(ending):
++            msg += ending
++        self._out.write(msg)
++
++# Test with a StringIO that we can check
++test_output = StringIO()
++wrapper = OutputWrapperWithInheritance(test_output)
++
++print("Writing to wrapper...")
++wrapper.write("Hello")
++print("Flushing wrapper...")
++result = wrapper.flush()
++print(f"Flush result: {result}")
++print(f"Output buffer content: '{test_output.getvalue()}'")
++print(f"Output buffer length: {len(test_output.getvalue())}")
++
++# Now test what should happen with direct flush
++test_output2 = StringIO()
++print("\n=== Testing direct flush (expected behavior) ===")
++test_output2.write("Hello")
++test_output2.flush()
++print(f"Direct flush result: {test_output2.getvalue()}")
+diff --git a/test_migrate_simulation.py b/test_migrate_simulation.py
+new file mode 100644
+index 0000000000..73b3149481
+--- /dev/null
++++ b/test_migrate_simulation.py
+@@ -0,0 +1,56 @@
++#!/usr/bin/env python3
++import sys
++import os
++import time
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'django'))
++
++from io import StringIO
++from django.core.management.base import OutputWrapper
++
++print("=== Simulating migrate command behavior ===")
++
++# Create a buffer that simulates stderr with buffering behavior
++class BufferedStream:
++    def __init__(self):
++        self.buffer = []
++        self.flushed_content = []
++    
++    def write(self, msg):
++        self.buffer.append(msg)
++        print(f"   [BUFFERED] Received: {repr(msg)}")
++    
++    def flush(self):
++        if self.buffer:
++            content = ''.join(self.buffer)
++            self.flushed_content.append(content)
++            print(f"   [FLUSHED] {repr(content)}")
++            self.buffer.clear()
++        else:
++            print("   [FLUSHED] (empty buffer)")
++
++# Simulate the migrate command output pattern
++buffered_stream = BufferedStream()
++stderr = OutputWrapper(buffered_stream)
++
++print("\n1. Simulating migrate command start:")
++stderr.write("Operations to perform:")
++stderr.write(" Apply all migrations: myapp")
++stderr.write("Running migrations:")
++
++print("\n2. This is where flush() should be called but wasn't working before:")
++print("   Calling flush()...")
++stderr.flush()  # This should now work!
++
++print("\n3. Simulating long-running migration:")
++stderr.write(" Applying myapp.0002_auto_20200817_1030...")
++stderr.flush()  # This should show progress immediately
++
++print("\n4. Simulating migration completion:")
++stderr.write(" OK")
++stderr.flush()  # This should show the final result
++
++print(f"\n=== Final flushed content ===")
++for i, content in enumerate(buffered_stream.flushed_content):
++    print(f"Flush {i+1}: {repr(content)}")
++
++print("\n=== Test completed! The flush() method is now working correctly. ===")

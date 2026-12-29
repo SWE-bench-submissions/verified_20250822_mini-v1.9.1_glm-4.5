@@ -1,0 +1,151 @@
+diff --git a/test_hstack_issue.py b/test_hstack_issue.py
+new file mode 100644
+index 0000000000..c53d9c20ad
+--- /dev/null
++++ b/test_hstack_issue.py
+@@ -0,0 +1,29 @@
++import sympy as sy
++
++print("Testing hstack with 0-row matrices:")
++M1 = sy.Matrix.zeros(0, 0)
++M2 = sy.Matrix.zeros(0, 1)
++M3 = sy.Matrix.zeros(0, 2)
++M4 = sy.Matrix.zeros(0, 3)
++result = sy.Matrix.hstack(M1, M2, M3, M4)
++print(f"Result shape: {result.shape}")
++print(f"Expected: (0, 6), Got: {result.shape}")
++
++print("\nTesting hstack with 1-row matrices:")
++M1 = sy.Matrix.zeros(1, 0)
++M2 = sy.Matrix.zeros(1, 1)
++M3 = sy.Matrix.zeros(1, 2)
++M4 = sy.Matrix.zeros(1, 3)
++result = sy.Matrix.hstack(M1, M2, M3, M4)
++print(f"Result shape: {result.shape}")
++print(f"Expected: (1, 6), Got: {result.shape}")
++
++print("\nDebugging individual row_join operations:")
++print(f"M1.shape: {M1.shape}")
++print(f"M2.shape: {M2.shape}")
++temp1 = M1.row_join(M2)
++print(f"M1.row_join(M2).shape: {temp1.shape}")
++temp2 = temp1.row_join(M3)
++print(f"temp1.row_join(M3).shape: {temp2.shape}")
++temp3 = temp2.row_join(M4)
++print(f"temp2.row_join(M4).shape: {temp3.shape}")
+diff --git a/test_hstack_issue_exact.py b/test_hstack_issue_exact.py
+new file mode 100644
+index 0000000000..6a4af1d2d1
+--- /dev/null
++++ b/test_hstack_issue_exact.py
+@@ -0,0 +1,22 @@
++import sympy as sy
++
++print("Exact reproduction from PR description:")
++print("sympy version:", sy.__version__)
++
++M1 = sy.Matrix.zeros(0, 0)
++M2 = sy.Matrix.zeros(0, 1)
++M3 = sy.Matrix.zeros(0, 2)
++M4 = sy.Matrix.zeros(0, 3)
++result = sy.Matrix.hstack(M1, M2, M3, M4)
++print(f"sy.Matrix.hstack(M1, M2, M3, M4).shape = {result.shape}")
++print(f"Expected in sympy 1.0: (0, 6)")
++print(f"Expected in sympy 1.1: (0, 3)")
++
++print("\nTesting with 1-row matrices:")
++M1 = sy.Matrix.zeros(1, 0)
++M2 = sy.Matrix.zeros(1, 1)
++M3 = sy.Matrix.zeros(1, 2)
++M4 = sy.Matrix.zeros(1, 3)
++result = sy.Matrix.hstack(M1, M2, M3, M4)
++print(f"sy.Matrix.hstack(M1, M2, M3, M4).shape = {result.shape}")
++print(f"Expected: (1, 6)")
+diff --git a/test_hstack_simple.py b/test_hstack_simple.py
+new file mode 100644
+index 0000000000..2e98231134
+--- /dev/null
++++ b/test_hstack_simple.py
+@@ -0,0 +1,28 @@
++import sympy as sy
++
++print("Testing hstack with empty matrices:")
++print(f"sympy version: {sy.__version__}")
++
++# Test the exact case from PR
++M1 = sy.Matrix.zeros(0, 0)
++M2 = sy.Matrix.zeros(0, 1)
++M3 = sy.Matrix.zeros(0, 2)
++M4 = sy.Matrix.zeros(0, 3)
++result = sy.Matrix.hstack(M1, M2, M3, M4)
++print(f"hstack result shape: {result.shape}")
++
++# Test manual reduce step by step
++print("\nManual reduce steps:")
++step1 = M1.row_join(M2)
++print(f"Step 1 (M1.row_join(M2)): {step1.shape}")
++step2 = step1.row_join(M3)
++print(f"Step 2 (step1.row_join(M3)): {step2.shape}")
++step3 = step2.row_join(M4)
++print(f"Step 3 (step2.row_join(M4)): {step3.shape}")
++
++# Test with different combinations
++print("\nTesting different combinations:")
++test1 = sy.Matrix.hstack(M2, M3, M4)
++print(f"hstack(M2, M3, M4): {test1.shape}")
++test2 = sy.Matrix.hstack(M1, M3, M4)
++print(f"hstack(M1, M3, M4): {test2.shape}")
+diff --git a/test_hstack_variations.py b/test_hstack_variations.py
+new file mode 100644
+index 0000000000..52b196ab1c
+--- /dev/null
++++ b/test_hstack_variations.py
+@@ -0,0 +1,48 @@
++import sympy as sy
++
++print("Testing various combinations of empty matrices:")
++
++# Test 1: Original case
++print("\nTest 1: Original case from PR")
++M1 = sy.Matrix.zeros(0, 0)
++M2 = sy.Matrix.zeros(0, 1)
++M3 = sy.Matrix.zeros(0, 2)
++M4 = sy.Matrix.zeros(0, 3)
++result = sy.Matrix.hstack(M1, M2, M3, M4)
++print(f"hstack result shape: {result.shape}")
++
++# Test 2: Different order
++print("\nTest 2: Different order")
++result = sy.Matrix.hstack(M4, M3, M2, M1)
++print(f"hstack result shape: {result.shape}")
++
++# Test 3: Using empty matrices created differently
++print("\nTest 3: Using Matrix() with empty lists")
++M1 = sy.Matrix([], [])
++M2 = sy.Matrix([[]])
++M3 = sy.Matrix([[], []])
++print(f"M1.shape: {M1.shape}")
++print(f"M2.shape: {M2.shape}")
++print(f"M3.shape: {M3.shape}")
++
++# Test 4: Using vstack
++print("\nTest 4: vstack with empty matrices")
++M1 = sy.Matrix.zeros(0, 1)
++M2 = sy.Matrix.zeros(1, 1)
++M3 = sy.Matrix.zeros(2, 1)
++result = sy.Matrix.vstack(M1, M2, M3)
++print(f"vstack result shape: {result.shape}")
++
++# Test 5: Manual reduce to see intermediate steps
++print("\nTest 5: Manual reduce steps")
++M1 = sy.Matrix.zeros(0, 0)
++M2 = sy.Matrix.zeros(0, 1)
++M3 = sy.Matrix.zeros(0, 2)
++M4 = sy.Matrix.zeros(0, 3)
++
++step1 = M1.row_join(M2)
++print(f"Step 1 (M1.row_join(M2)): {step1.shape}")
++step2 = step1.row_join(M3)
++print(f"Step 2 (step1.row_join(M3)): {step2.shape}")
++step3 = step2.row_join(M4)
++print(f"Step 3 (step2.row_join(M4)): {step3.shape}")

@@ -1,0 +1,66 @@
+diff --git a/requests/models.py b/requests/models.py
+index 9c624d3c..cd585e6c 100644
+--- a/requests/models.py
++++ b/requests/models.py
+@@ -81,7 +81,7 @@ class RequestEncodingMixin(object):
+         """
+ 
+         if isinstance(data, (str, bytes)):
+-            return to_native_string(data)
++            return to_native_string(data) if isinstance(data, str) else data
+         elif hasattr(data, 'read'):
+             return data
+         elif hasattr(data, '__iter__'):
+diff --git a/test_binary_payload.py b/test_binary_payload.py
+new file mode 100644
+index 00000000..c3638bc9
+--- /dev/null
++++ b/test_binary_payload.py
+@@ -0,0 +1,14 @@
++import requests
++import sys
++
++print(f"Testing binary payload with requests...")
++print(f"Python version: {sys.version}")
++print(f"Requests version: {requests.__version__}")
++
++try:
++    # This should fail with the current implementation
++    response = requests.put("http://httpbin.org/put", data=u"ööö".encode("utf-8"))
++    print("SUCCESS: Binary payload request worked!")
++    print(f"Status code: {response.status_code}")
++except Exception as e:
++    print(f"ERROR: {type(e).__name__}: {e}")
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 00000000..ccca23c4
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,27 @@
++import requests
++import sys
++
++print(f"Testing comprehensive payload handling with requests...")
++print(f"Python version: {sys.version}")
++print(f"Requests version: {requests.__version__}")
++
++test_cases = [
++    ("String data", "hello world"),
++    ("Unicode string", u"ööö"),
++    ("Binary data (UTF-8)", u"ööö".encode("utf-8")),
++    ("Binary data (ASCII)", b"hello world"),
++    ("Binary data (random bytes)", b'\x00\x01\x02\xff\xfe\xfd'),
++]
++
++for test_name, test_data in test_cases:
++    try:
++        print(f"\nTesting {test_name}: {repr(test_data)}")
++        response = requests.put("http://httpbin.org/put", data=test_data)
++        print(f"SUCCESS: Status code: {response.status_code}")
++        # Check if the data was sent correctly
++        if 'json' in response.headers.get('content-type', ''):
++            json_data = response.json()
++            if 'data' in json_data:
++                print(f"Data received: {repr(json_data['data'])}")
++    except Exception as e:
++        print(f"ERROR: {type(e).__name__}: {e}")

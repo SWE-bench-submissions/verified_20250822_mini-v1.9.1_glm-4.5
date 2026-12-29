@@ -1,0 +1,166 @@
+diff --git a/after_fix.png b/after_fix.png
+new file mode 100644
+index 0000000000..452d16316b
+Binary files /dev/null and b/after_fix.png differ
+diff --git a/after_fix_ellipse.png b/after_fix_ellipse.png
+new file mode 100644
+index 0000000000..04a259de0a
+Binary files /dev/null and b/after_fix_ellipse.png differ
+diff --git a/before_fix.png b/before_fix.png
+new file mode 100644
+index 0000000000..7cc06dddad
+Binary files /dev/null and b/before_fix.png differ
+diff --git a/comprehensive_patch_types_test.png b/comprehensive_patch_types_test.png
+new file mode 100644
+index 0000000000..9377439d9c
+Binary files /dev/null and b/comprehensive_patch_types_test.png differ
+diff --git a/comprehensive_rectangle_test.png b/comprehensive_rectangle_test.png
+new file mode 100644
+index 0000000000..3d458db5e5
+Binary files /dev/null and b/comprehensive_rectangle_test.png differ
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..79958d5cb3
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,59 @@
++import matplotlib.pyplot as plt
++import matplotlib as mpl
++import numpy as np
++
++# Test multiple offset values with Rectangle patches
++fig, axes = plt.subplots(2, 2, figsize=(12, 12))
++axes = axes.flatten()
++
++offsets = [0, 5, 10, 15]
++colors = ['red', 'blue', 'green', 'orange']
++
++for i, (ax, offset, color) in enumerate(zip(axes, offsets, colors)):
++    ax.add_patch(mpl.patches.Rectangle((0.2,0.2),0.6,0.6, alpha=0.7, 
++                                       edgecolor=color, linewidth=4, 
++                                       ls=(offset,(10,5))))
++    ax.set_xlim([0, 1])
++    ax.set_ylim([0, 1])
++    ax.set_title(f'Rectangle with offset={offset}')
++    ax.set_aspect('equal')
++
++plt.tight_layout()
++plt.savefig('comprehensive_rectangle_test.png')
++plt.close()
++
++# Test multiple patch types with the same offset
++fig, axes = plt.subplots(2, 2, figsize=(12, 12))
++axes = axes.flatten()
++
++patch_types = [
++    lambda: mpl.patches.Rectangle((0.2,0.2),0.6,0.6),
++    lambda: mpl.patches.Ellipse((0.5,0.5),0.6,0.6),
++    lambda: mpl.patches.Circle((0.5,0.5),0.3),
++    lambda: mpl.patches.Polygon([(0.2,0.2), (0.8,0.2), (0.5,0.8)])
++]
++
++patch_names = ['Rectangle', 'Ellipse', 'Circle', 'Polygon']
++
++for i, (ax, patch_func, name) in enumerate(zip(axes, patch_types, patch_names)):
++    # Add two patches with different offsets
++    patch1 = patch_func()
++    patch1.set(alpha=0.7, edgecolor='red', linewidth=4, ls=(0,(10,5)))
++    ax.add_patch(patch1)
++    
++    patch2 = patch_func()
++    patch2.set(alpha=0.7, edgecolor='blue', linewidth=4, ls=(10,(10,5)))
++    ax.add_patch(patch2)
++    
++    ax.set_xlim([0, 1])
++    ax.set_ylim([0, 1])
++    ax.set_title(f'{name}: offset 0 (red) vs 10 (blue)')
++    ax.set_aspect('equal')
++
++plt.tight_layout()
++plt.savefig('comprehensive_patch_types_test.png')
++plt.close()
++
++print("Comprehensive test images created successfully!")
++print("- comprehensive_rectangle_test.png: Various offsets on rectangles")
++print("- comprehensive_patch_types_test.png: Different patch types with offset comparison")
+diff --git a/lib/matplotlib/patches.py b/lib/matplotlib/patches.py
+index e062249589..1217c00a54 100644
+--- a/lib/matplotlib/patches.py
++++ b/lib/matplotlib/patches.py
+@@ -588,7 +588,7 @@ class Patch(artist.Artist):
+             return
+         # Patch has traditionally ignored the dashoffset.
+         with cbook._setattr_cm(
+-                 self, _dash_pattern=(0, self._dash_pattern[1])), \
++                 self, _dash_pattern=self._dash_pattern), \
+              self._bind_draw_path_function(renderer) as draw_path:
+             path = self.get_path()
+             transform = self.get_transform()
+diff --git a/line2d_expected.png b/line2d_expected.png
+new file mode 100644
+index 0000000000..46e32ddf12
+Binary files /dev/null and b/line2d_expected.png differ
+diff --git a/reproduce_bug.py b/reproduce_bug.py
+new file mode 100644
+index 0000000000..7f42936af7
+--- /dev/null
++++ b/reproduce_bug.py
+@@ -0,0 +1,25 @@
++import matplotlib.pyplot as plt
++import matplotlib as mpl
++
++plt.figure(figsize=(10,10))
++ax = plt.gca()
++ax.add_patch(mpl.patches.Rectangle((0.5,0.5),1,1, alpha=0.5, edgecolor = 'r', linewidth=4, ls=(0,(10,10))))
++ax.add_patch(mpl.patches.Rectangle((0.5,0.5),1,1, alpha=0.5, edgecolor = 'b', linewidth=4, ls=(10,(10,10))))
++plt.ylim([0,2])
++plt.xlim([0,2])
++plt.savefig('before_fix.png')
++plt.close()
++
++# Also test with Line2D to show expected behavior
++plt.figure(figsize=(10,6))
++ax_g = plt.gca()
++import numpy as np
++x = np.linspace(0, np.pi*4, 100)
++y = np.sin(x+np.pi/2)
++plt.plot(x, y, ls=(0, (10, 10)), color='b', linewidth=4, label='offset=0')
++plt.plot(x, y, ls=(10, (10, 10)), color='r', linewidth=4, label='offset=10')
++plt.legend()
++plt.savefig('line2d_expected.png')
++plt.close()
++
++print("Reproduction images created: before_fix.png and line2d_expected.png")
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..515f144928
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,27 @@
++import matplotlib.pyplot as plt
++import matplotlib as mpl
++
++plt.figure(figsize=(10,10))
++ax = plt.gca()
++ax.add_patch(mpl.patches.Rectangle((0.5,0.5),1,1, alpha=0.5, edgecolor = 'r', linewidth=4, ls=(0,(10,10))))
++ax.add_patch(mpl.patches.Rectangle((0.5,0.5),1,1, alpha=0.5, edgecolor = 'b', linewidth=4, ls=(10,(10,10))))
++plt.ylim([0,2])
++plt.xlim([0,2])
++plt.title('After Fix: Rectangle patches with different dash offsets')
++plt.savefig('after_fix.png')
++plt.close()
++
++# Test with different patch types to ensure the fix works generally
++plt.figure(figsize=(10,10))
++ax = plt.gca()
++ax.add_patch(mpl.patches.Ellipse((1,1), 1, 1, alpha=0.5, edgecolor = 'r', linewidth=4, ls=(0,(10,10))))
++ax.add_patch(mpl.patches.Ellipse((1,1), 1, 1, alpha=0.5, edgecolor = 'b', linewidth=4, ls=(10,(10,10))))
++plt.ylim([0,2])
++plt.xlim([0,2])
++plt.title('After Fix: Ellipse patches with different dash offsets')
++plt.savefig('after_fix_ellipse.png')
++plt.close()
++
++print("Fix test images created: after_fix.png and after_fix_ellipse.png")
++print("The red patches should have offset=0, blue patches should have offset=10")
++print("You should see the dash patterns offset between red and blue patches")

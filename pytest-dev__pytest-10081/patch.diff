@@ -1,0 +1,55 @@
+diff --git a/src/_pytest/unittest.py b/src/_pytest/unittest.py
+index 851e4943b..fc8716454 100644
+--- a/src/_pytest/unittest.py
++++ b/src/_pytest/unittest.py
+@@ -316,7 +316,7 @@ class TestCaseFunction(Function):
+             # Arguably we could always postpone tearDown(), but this changes the moment where the
+             # TestCase instance interacts with the results object, so better to only do it
+             # when absolutely needed.
+-            if self.config.getoption("usepdb") and not _is_skipped(self.obj):
++            if self.config.getoption("usepdb") and not _is_skipped(self.obj) and not _is_skipped(self.parent.obj):
+                 self._explicit_tearDown = self._testcase.tearDown
+                 setattr(self._testcase, "tearDown", lambda *args: None)
+ 
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 000000000..fa97f0b2a
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,20 @@
++import unittest
++
++class TestIndividualMethodSkip(unittest.TestCase):
++    def setUp(self):
++        print("setUp called")
++    def test_one(self):
++        pass
++    @unittest.skip("skip individual method")
++    def test_skipped(self):
++        pass
++    def tearDown(self):
++        print("tearDown called")
++
++class TestNormal(unittest.TestCase):
++    def setUp(self):
++        print("setUp called")
++    def test_normal(self):
++        pass
++    def tearDown(self):
++        print("tearDown called")
+diff --git a/test_repro_skip_class.py b/test_repro_skip_class.py
+new file mode 100644
+index 000000000..f4b1a3cdd
+--- /dev/null
++++ b/test_repro_skip_class.py
+@@ -0,0 +1,10 @@
++import unittest
++
++@unittest.skip("hello")
++class MyTestCase(unittest.TestCase):
++    def setUp(self):
++        xxx
++    def test_one(self):
++        pass
++    def tearDown(self):
++        xxx

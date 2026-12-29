@@ -1,0 +1,321 @@
+diff --git a/check_types.py b/check_types.py
+new file mode 100644
+index 0000000000..7d6c5a0285
+--- /dev/null
++++ b/check_types.py
+@@ -0,0 +1,23 @@
++#!/usr/bin/env python3
++
++import sys
++sys.path.insert(0, '.')
++
++import sympy
++from sympy import Basic
++
++# Check what type sympify(5) returns
++s = sympy.sympify(5)
++print(f"sympy.sympify(5) returns: {s}")
++print(f"type(s): {type(s)}")
++print(f"isinstance(s, Basic): {isinstance(s, Basic)}")
++
++# Check MRO (Method Resolution Order)
++print(f"\nMRO of type(s): {type(s).__mro__}")
++
++# Check if s has its own __eq__ method
++print(f"\nDoes s have its own __eq__: {hasattr(type(s), '__eq__')}")
++print(f"Where is __eq__ defined: {type(s).__eq__}")
++
++# Check Basic's __eq__ method
++print(f"\nBasic.__eq__: {Basic.__eq__}")
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..5b8240e3e9
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,71 @@
++#!/usr/bin/env python3
++
++import sys
++sys.path.insert(0, '.')
++
++import sympy
++from sympy import Basic
++
++class Foo:
++    def __init__(self, coefficient):
++        self._coefficient = coefficient
++    
++    def __eq__(self, other):
++        if isinstance(other, Basic):
++            return self._coefficient == other
++        return NotImplemented
++
++class Bar:
++    def __init__(self, value):
++        self.value = value
++    
++    def __eq__(self, other):
++        if isinstance(other, Basic):
++            return self.value == other
++        return NotImplemented
++
++def test_various_scenarios():
++    print("Testing various comparison scenarios...")
++    
++    # Test 1: Integer comparison
++    f1 = Foo(5)
++    s1 = sympy.sympify(5)
++    assert f1 == s1 and s1 == f1, "Test 1 failed: Integer comparison"
++    print("✓ Test 1 passed: Integer comparison")
++    
++    # Test 2: Different values (should be False)
++    f2 = Foo(10)
++    s2 = sympy.sympify(5)
++    assert not (f2 == s2) and not (s2 == f2), "Test 2 failed: Different values"
++    print("✓ Test 2 passed: Different values")
++    
++    # Test 3: Symbol comparison
++    x = sympy.Symbol('x')
++    f3 = Foo(x)
++    s3 = x
++    assert f3 == s3 and s3 == f3, "Test 3 failed: Symbol comparison"
++    print("✓ Test 3 passed: Symbol comparison")
++    
++    # Test 4: Expression comparison
++    expr = sympy.sympify("x + 1")
++    f4 = Foo(expr)
++    s4 = expr
++    assert f4 == s4 and s4 == f4, "Test 4 failed: Expression comparison"
++    print("✓ Test 4 passed: Expression comparison")
++    
++    # Test 5: Different custom class
++    b5 = Bar(5)
++    s5 = sympy.sympify(5)
++    assert b5 == s5 and s5 == b5, "Test 5 failed: Different custom class"
++    print("✓ Test 5 passed: Different custom class")
++    
++    # Test 6: Non-comparable types (should return False)
++    f6 = Foo("not_a_number")
++    s6 = sympy.sympify(5)
++    assert not (f6 == s6) and not (s6 == f6), "Test 6 failed: Non-comparable types"
++    print("✓ Test 6 passed: Non-comparable types")
++    
++    print("\nAll tests passed! The fix is working correctly.")
++
++if __name__ == "__main__":
++    test_various_scenarios()
+diff --git a/debug_comparison_fix.py b/debug_comparison_fix.py
+new file mode 100644
+index 0000000000..de84075804
+--- /dev/null
++++ b/debug_comparison_fix.py
+@@ -0,0 +1,43 @@
++#!/usr/bin/env python3
++
++import sys
++sys.path.insert(0, '.')
++
++import sympy
++from sympy import Basic
++
++class Foo:
++    def __init__(self, coefficient):
++        self._coefficient = coefficient
++    
++    def __eq__(self, other):
++        print(f"Foo.__eq__ called with other: {other}, type: {type(other)}")
++        if isinstance(other, Basic):
++            print(f"  other is Basic, comparing {self._coefficient} == {other}")
++            result = self._coefficient == other
++            print(f"  result: {result}")
++            return result
++        print(f"  other is not Basic, returning NotImplemented")
++        return NotImplemented
++
++def debug_basic_eq():
++    print("Let's see what happens in Basic.__eq__...")
++    
++    # Create a Foo instance and a sympy object
++    f = Foo(5)
++    s = sympy.sympify(5)
++    
++    print(f"\nTesting s == f where s is {s} and f is Foo({f._coefficient})")
++    print("This should call Basic.__eq__ first, then delegate to Foo.__eq__")
++    
++    # Let's manually trace what happens
++    print(f"\nManually calling s.__eq__(f):")
++    result = s.__eq__(f)
++    print(f"s.__eq__(f) returned: {result}")
++    
++    print(f"\nNow calling s == f (which should use the same mechanism):")
++    result2 = s == f
++    print(f"s == f returned: {result2}")
++
++if __name__ == "__main__":
++    debug_basic_eq()
+diff --git a/debug_with_prints.py b/debug_with_prints.py
+new file mode 100644
+index 0000000000..fdbfdaea73
+--- /dev/null
++++ b/debug_with_prints.py
+@@ -0,0 +1,70 @@
++#!/usr/bin/env python3
++
++import sys
++sys.path.insert(0, '.')
++
++import sympy
++from sympy import Basic
++
++# Let's monkey patch Basic.__eq__ to add debug prints
++original_eq = Basic.__eq__
++
++def debug_eq(self, other):
++    print(f"Basic.__eq__ called with self: {self}, other: {other}, type(other): {type(other)}")
++    
++    if self is other:
++        print("  self is other, returning True")
++        return True
++
++    if type(self) is not type(other):
++        print(f"  types differ: {type(self)} != {type(other)}")
++        from sympy import Pow
++        if isinstance(self, Pow) and self.exp == 1:
++            print("  self is Pow with exp == 1, delegating to self.base == other")
++            return self.base == other
++        if isinstance(other, Pow) and other.exp == 1:
++            print("  other is Pow with exp == 1, delegating to self == other.base")
++            return self == other.base
++        try:
++            print("  trying to sympify other...")
++            other = sympy.sympify(other)
++            print(f"  sympified other: {other}, type: {type(other)}")
++        except sympy.SympifyError:
++            print("  SympifyError, returning NotImplemented")
++            return NotImplemented
++
++        if type(self) != type(other):
++            print(f"  types still differ after sympify: {type(self)} != {type(other)}, returning NotImplemented")
++            return NotImplemented
++
++    print(f"  comparing hashable content...")
++    result = self._hashable_content() == other._hashable_content()
++    print(f"  hashable content comparison result: {result}")
++    return result
++
++Basic.__eq__ = debug_eq
++
++class Foo:
++    def __init__(self, coefficient):
++        self._coefficient = coefficient
++    
++    def __eq__(self, other):
++        print(f"Foo.__eq__ called with other: {other}, type: {type(other)}")
++        if isinstance(other, Basic):
++            print(f"  other is Basic, comparing {self._coefficient} == {other}")
++            result = self._coefficient == other
++            print(f"  result: {result}")
++            return result
++        print(f"  other is not Basic, returning NotImplemented")
++        return NotImplemented
++
++def test_debug():
++    f = Foo(5)
++    s = sympy.sympify(5)
++    
++    print(f"\nTesting s == f where s is {s} and f is Foo({f._coefficient})")
++    result = s == f
++    print(f"s == f result: {result}")
++
++if __name__ == "__main__":
++    test_debug()
+diff --git a/sympy/core/basic.py b/sympy/core/basic.py
+index db4e971848..25390f44f2 100644
+--- a/sympy/core/basic.py
++++ b/sympy/core/basic.py
+@@ -313,10 +313,10 @@ def __eq__(self, other):
+             try:
+                 other = _sympify(other)
+             except SympifyError:
+-                return False    # sympy != other
++                return NotImplemented    # sympy != other
+ 
+             if type(self) != type(other):
+-                return False
++                return NotImplemented
+ 
+         return self._hashable_content() == other._hashable_content()
+ 
+diff --git a/sympy/core/numbers.py b/sympy/core/numbers.py
+index 864d055087..744bee660b 100644
+--- a/sympy/core/numbers.py
++++ b/sympy/core/numbers.py
+@@ -1719,7 +1719,7 @@ def __eq__(self, other):
+         try:
+             other = _sympify(other)
+         except SympifyError:
+-            return False    # sympy != other  -->  not ==
++            return NotImplemented    # sympy != other  -->  not ==
+         if isinstance(other, NumberSymbol):
+             if other.is_irrational:
+                 return False
+@@ -1731,7 +1731,7 @@ def __eq__(self, other):
+                 return self.p == other.p and self.q == other.q
+             if isinstance(other, Float):
+                 return mlib.mpf_eq(self._as_mpf_val(other._prec), other._mpf_)
+-        return False
++        return NotImplemented
+ 
+     def __ne__(self, other):
+         return not self.__eq__(other)
+diff --git a/test_comparison_fix.py b/test_comparison_fix.py
+new file mode 100644
+index 0000000000..0c140d905c
+--- /dev/null
++++ b/test_comparison_fix.py
+@@ -0,0 +1,45 @@
++#!/usr/bin/env python3
++
++import sys
++sys.path.insert(0, '.')
++
++import sympy
++from sympy import Basic
++
++class Foo:
++    def __init__(self, coefficient):
++        self._coefficient = coefficient
++    
++    def __eq__(self, other):
++        if isinstance(other, Basic):
++            print(f"Foo.__eq__ called with sympy.Basic object")
++            return self._coefficient == other
++        print(f"Foo.__eq__ called with non-Basic object: {type(other)}")
++        return NotImplemented
++
++def test_symmetric_comparison():
++    print("Testing symmetric comparison after fix...")
++    
++    # Create a Foo instance and a sympy object
++    f = Foo(5)
++    s = sympy.sympify(5)
++    
++    print(f"\nTesting f == s where f is Foo({f._coefficient}) and s is {s}")
++    result1 = f == s
++    print(f"f == s result: {result1}")
++    
++    print(f"\nTesting s == f where s is {s} and f is Foo({f._coefficient})")
++    result2 = s == f
++    print(f"s == f result: {result2}")
++    
++    print(f"\nBoth comparisons should be equal: {result1 == result2}")
++    
++    if result1 == result2:
++        print("SUCCESS: Symmetric comparison is working!")
++        return True
++    else:
++        print("FAILURE: Symmetric comparison is broken!")
++        return False
++
++if __name__ == "__main__":
++    test_symmetric_comparison()

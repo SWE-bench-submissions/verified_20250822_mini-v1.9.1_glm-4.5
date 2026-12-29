@@ -1,0 +1,180 @@
+diff --git a/django/db/models/query.py b/django/db/models/query.py
+index b48d0df9c0..165446d7eb 100644
+--- a/django/db/models/query.py
++++ b/django/db/models/query.py
+@@ -211,6 +211,11 @@ class QuerySet:
+     @query.setter
+     def query(self, value):
+         self._query = value
++        # If the new query has values_select set and annotations, use ValuesIterable
++        # If the new query has values_select set, use ValuesIterable
++        # This fixes the issue with pickled values() queries
++        if hasattr(value, "values_select") and value.values_select:
++            self._iterable_class = ValuesIterable
+ 
+     def as_manager(cls):
+         # Address the circular dependency between `Queryset` and `Manager`.
+@@ -220,7 +225,6 @@ class QuerySet:
+         return manager
+     as_manager.queryset_only = True
+     as_manager = classmethod(as_manager)
+-
+     ########################
+     # PYTHON MAGIC METHODS #
+     ########################
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..2b26b3fe16
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,64 @@
++import os
++import sys
++import pickle
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++            '__main__',
++        ],
++        USE_TZ=True,
++    )
++    django.setup()
++
++from django.db import models
++from django.db.models import Sum
++
++# Define the Toy model as in the PR description
++class Toy(models.Model):
++    name = models.CharField(max_length=16)
++    material = models.CharField(max_length=16)
++    price = models.PositiveIntegerField()
++    
++    class Meta:
++        app_label = '__main__'
++
++# Create tables
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(Toy)
++
++# Create test data
++Toy.objects.create(name='foo', price=10, material='wood')
++Toy.objects.create(name='bar', price=20, material='plastic')
++Toy.objects.create(name='baz', price=100, material='wood')
++
++# Test the original query
++print("=== Original Query ===")
++prices = Toy.objects.values('material').annotate(total_price=Sum('price'))
++print(prices)
++print("Type of first result:", type(prices[0]))
++
++# Test the pickled query
++print("\n=== Pickled Query ===")
++prices2 = Toy.objects.all()
++prices2.query = pickle.loads(pickle.dumps(prices.query))
++print("Type of first result:", type(prices2[0]))
++try:
++    print(prices2)
++except Exception as e:
++    print("Error:", e)
++    import traceback
++    traceback.print_exc()
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..b7f0c22765
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,80 @@
++import os
++import sys
++import pickle
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++            '__main__',
++        ],
++        USE_TZ=True,
++    )
++    django.setup()
++
++from django.db import models
++from django.db.models import Sum, Count
++
++# Define the Toy model as in the PR description
++class Toy(models.Model):
++    name = models.CharField(max_length=16)
++    material = models.CharField(max_length=16)
++    price = models.PositiveIntegerField()
++    
++    class Meta:
++        app_label = '__main__'
++
++# Create tables
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(Toy)
++
++# Create test data
++Toy.objects.create(name='foo', price=10, material='wood')
++Toy.objects.create(name='bar', price=20, material='plastic')
++Toy.objects.create(name='baz', price=100, material='wood')
++
++print("=== Test 1: values() with annotate ===")
++prices = Toy.objects.values('material').annotate(total_price=Sum('price'))
++print("Original type:", type(prices[0]))
++prices2 = Toy.objects.all()
++prices2.query = pickle.loads(pickle.dumps(prices.query))
++print("Pickled type:", type(prices2[0]))
++print("Pickled results:", list(prices2))
++
++print("\n=== Test 2: values_list() ===")
++prices_list = Toy.objects.values_list('material', 'price')
++print("Original type:", type(prices_list[0]))
++prices_list2 = Toy.objects.all()
++prices_list2.query = pickle.loads(pickle.dumps(prices_list.query))
++print("Pickled type:", type(prices_list2[0]))
++print("Pickled results:", list(prices_list2))
++
++print("\n=== Test 3: Regular queryset (should still work) ===")
++regular = Toy.objects.filter(material='wood')
++print("Original type:", type(regular[0]))
++regular2 = Toy.objects.all()
++regular2.query = pickle.loads(pickle.dumps(regular.query))
++print("Pickled type:", type(regular2[0]))
++print("Pickled results:", list(regular2))
++
++print("\n=== Test 4: values() without annotate ===")
++values_only = Toy.objects.values('material', 'price')
++print("Original type:", type(values_only[0]))
++values_only2 = Toy.objects.all()
++values_only2.query = pickle.loads(pickle.dumps(values_only.query))
++print("Pickled type:", type(values_only2[0]))
++print("Pickled results:", list(values_only2))
++
++print("\nAll tests completed successfully!")

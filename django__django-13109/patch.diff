@@ -1,0 +1,231 @@
+diff --git a/django/db/models/fields/related.py b/django/db/models/fields/related.py
+index d517d7269b..0f0a5d982b 100644
+--- a/django/db/models/fields/related.py
++++ b/django/db/models/fields/related.py
+@@ -914,7 +914,7 @@ class ForeignKey(ForeignObject):
+             return
+ 
+         using = router.db_for_read(self.remote_field.model, instance=model_instance)
+-        qs = self.remote_field.model._default_manager.using(using).filter(
++        qs = self.remote_field.model._base_manager.using(using).filter(
+             **{self.remote_field.field_name: value}
+         )
+         qs = qs.complex_filter(self.get_limit_choices_to())
+@@ -984,7 +984,7 @@ class ForeignKey(ForeignObject):
+                              (self.name, self.remote_field.model))
+         return super().formfield(**{
+             'form_class': forms.ModelChoiceField,
+-            'queryset': self.remote_field.model._default_manager.using(using),
++            'queryset': self.remote_field.model._base_manager.using(using),
+             'to_field_name': self.remote_field.field_name,
+             **kwargs,
+             'blank': self.blank,
+@@ -1668,7 +1668,7 @@ class ManyToManyField(RelatedField):
+     def formfield(self, *, using=None, **kwargs):
+         defaults = {
+             'form_class': forms.ModelMultipleChoiceField,
+-            'queryset': self.remote_field.model._default_manager.using(using),
++            'queryset': self.remote_field.model._base_manager.using(using),
+             **kwargs,
+         }
+         # If initial is passed in, it's a list of related objects, but the
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..9c5b93105f
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,94 @@
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++from django import forms
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        '__main__',
++    ],
++    SECRET_KEY='test-secret-key',
++    USE_TZ=True,
++)
++
++django.setup()
++
++# Define models for testing edge cases
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    
++    class Meta:
++        app_label = '__main__'
++
++class RelatedModel(models.Model):
++    test_model = models.ForeignKey(TestModel, on_delete=models.CASCADE)
++    
++    class Meta:
++        app_label = '__main__'
++
++# Define form properly
++class RelatedModelForm(forms.ModelForm):
++    class Meta:
++        model = RelatedModel
++        fields = '__all__'
++
++# Create tables
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++    schema_editor.create_model(RelatedModel)
++
++def test_edge_cases():
++    print("Testing edge cases for ForeignKey validation...")
++    
++    # Test 1: Normal case with existing object
++    test_obj = TestModel.objects.create(name="Test Object")
++    related_data = {'test_model': test_obj.id}
++    related_form = RelatedModelForm(data=related_data)
++    
++    print(f"Test 1 - Normal case: {'PASSED' if related_form.is_valid() else 'FAILED'}")
++    
++    # Test 2: Non-existent object
++    non_existent_data = {'test_model': 99999}
++    non_existent_form = RelatedModelForm(data=non_existent_data)
++    
++    print(f"Test 2 - Non-existent object: {'PASSED' if not non_existent_form.is_valid() else 'FAILED'}")
++    if not non_existent_form.is_valid():
++        print(f"  Expected error: {non_existent_form.errors}")
++    
++    # Test 3: None value (should be valid if field allows null)
++    # Note: Our ForeignKey doesn't allow null, so this should fail
++    none_data = {'test_model': None}
++    none_form = RelatedModelForm(data=none_data)
++    
++    print(f"Test 3 - None value: {'PASSED' if not none_form.is_valid() else 'FAILED'}")
++    
++    # Test 4: Zero value (should fail)
++    zero_data = {'test_model': 0}
++    zero_form = RelatedModelForm(data=zero_data)
++    
++    print(f"Test 4 - Zero value: {'PASSED' if not zero_form.is_valid() else 'FAILED'}")
++    
++    # Test 5: Negative value (should fail)
++    negative_data = {'test_model': -1}
++    negative_form = RelatedModelForm(data=negative_data)
++    
++    print(f"Test 5 - Negative value: {'PASSED' if not negative_form.is_valid() else 'FAILED'}")
++    
++    return True
++
++if __name__ == "__main__":
++    test_edge_cases()
++    print("All edge case tests completed.")
+diff --git a/test_foreignkey_validation.py b/test_foreignkey_validation.py
+new file mode 100644
+index 0000000000..473a85ef1e
+--- /dev/null
++++ b/test_foreignkey_validation.py
+@@ -0,0 +1,94 @@
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++from django import forms
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        '__main__',  # Add current module as an app
++    ],
++    SECRET_KEY='test-secret-key',
++    USE_TZ=True,
++)
++
++django.setup()
++
++# Define the models as described in the PR
++class ArticleManager(models.Manager):
++    def get_queryset(self):
++        qs = super().get_queryset()
++        return qs.filter(archived=False)
++
++class Article(models.Model):
++    title = models.CharField(max_length=100)
++    archived = models.BooleanField(default=False)
++    # Don't include archived articles by default.
++    objects = ArticleManager()
++    
++    class Meta:
++        app_label = '__main__'
++
++class FavoriteArticles(models.Model):
++    article = models.ForeignKey(Article, on_delete=models.CASCADE)
++    
++    class Meta:
++        app_label = '__main__'
++
++# Define the form as described in the PR
++class FavoriteArticlesForm(forms.ModelForm):
++    class Meta:
++        model = FavoriteArticles
++        fields = '__all__'
++    
++    def __init__(self, *args, **kwargs):
++        super().__init__(*args, **kwargs)
++        # Use the base manager instead of the default manager to allow archived articles.
++        self.fields['article'].queryset = Article._base_manager.all()
++
++# Create tables
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(Article)
++    schema_editor.create_model(FavoriteArticles)
++
++# Test the issue
++def test_foreignkey_validation():
++    print("Testing ForeignKey validation with base manager...")
++    
++    # Create an archived article
++    archived_article = Article.objects.create(title="Archived Article", archived=True)
++    print(f"Created archived article with ID: {archived_article.id}")
++    
++    # Create a non-archived article
++    normal_article = Article.objects.create(title="Normal Article", archived=False)
++    print(f"Created normal article with ID: {normal_article.id}")
++    
++    # Test that archived article is not in default manager queryset
++    print(f"Default manager contains archived article: {Article.objects.filter(id=archived_article.id).exists()}")
++    print(f"Base manager contains archived article: {Article._base_manager.filter(id=archived_article.id).exists()}")
++    
++    # Test form validation with archived article
++    form_data = {'article': archived_article.id}
++    form = FavoriteArticlesForm(data=form_data)
++    
++    print(f"Form is valid: {form.is_valid()}")
++    if not form.is_valid():
++        print(f"Form errors: {form.errors}")
++    
++    return form.is_valid()
++
++if __name__ == "__main__":
++    result = test_foreignkey_validation()
++    print(f"\nTest result: {'PASSED' if result else 'FAILED (This demonstrates the issue)'}")

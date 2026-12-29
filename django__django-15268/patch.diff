@@ -1,0 +1,245 @@
+diff --git a/debug_test.py b/debug_test.py
+new file mode 100644
+index 0000000000..798556fefc
+--- /dev/null
++++ b/debug_test.py
+@@ -0,0 +1,36 @@
++#!/usr/bin/env python3
++import sys
++import os
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
++from django.db.migrations.operations.models import AlterTogetherOptionOperation
++
++from django.db.migrations.operations.models import AlterUniqueTogether, AlterIndexTogether
++
++# Test the "Different model names" case
++operations = [
++    AlterUniqueTogether(name='model1', unique_together=set()),
++    AlterIndexTogether(name='model2', index_together=set()),
++    AlterUniqueTogether(name='model1', unique_together={("col",)}),
++    AlterIndexTogether(name='model2', index_together={("col",)}),
++]
++
++print("Model names:")
++for i, op in enumerate(operations):
++    print(f"{i+1}. {op.__class__.__name__}: name='{op.name}', name_lower='{op.name_lower}'")
++
++print("\nChecking reduce conditions:")
++for i in range(len(operations)-1):
++    op1 = operations[i]
++    op2 = operations[i+1]
++    print(f"\nop{i+1} reduce with op{i+2}:")
++    print(f"  isinstance(op2, AlterTogetherOptionOperation): {isinstance(op2, AlterTogetherOptionOperation)}")
++    print(f"  op1.name_lower == op2.name_lower: {op1.name_lower} == {op2.name_lower} = {op1.name_lower == op2.name_lower}")
++    print(f"  op1.option_value == set(): {op1.option_value == set()}")
++    print(f"  op2.option_value != set(): {op2.option_value != set()}")
++    
++    if (isinstance(op2, AlterTogetherOptionOperation) and
++            op1.name_lower == op2.name_lower and
++            op1.option_value == set() and op2.option_value != set()):
++        print(f"  -> Would optimize!")
++    else:
++        print(f"  -> Would NOT optimize")
+diff --git a/django/db/migrations/operations/models.py b/django/db/migrations/operations/models.py
+index c120f5d32d..d7d9aa256d 100644
+--- a/django/db/migrations/operations/models.py
++++ b/django/db/migrations/operations/models.py
+@@ -521,6 +521,18 @@ class AlterTogetherOptionOperation(ModelOptionOperation):
+             )
+         )
+ 
++    def reduce(self, operation, app_label):
++        # Optimize consecutive AlterFooTogether operations
++        # Pattern: empty(op1) -> empty(op2) -> non_empty(op1) -> non_empty(op2)
++        # Should become: non_empty(op1) -> non_empty(op2)
++        if (isinstance(operation, AlterTogetherOptionOperation) and
++                self.name_lower == operation.name_lower and
++                self.option_value == set() and operation.option_value != set()):
++            # Current operation is empty, next operation is non-empty for same model
++            # The non-empty operation should replace the empty one
++            return [operation]
++        
++        return super().reduce(operation, app_label)
+     def describe(self):
+         return "Alter %s for %s (%s constraint(s))" % (self.option_name, self.name, len(self.option_value or ''))
+ 
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 0000000000..478c995343
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,82 @@
++#!/usr/bin/env python3
++import sys
++import os
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
++
++from django.db import models
++from django.db.migrations.operations.models import AlterUniqueTogether, AlterIndexTogether
++from django.db.migrations.optimizer import MigrationOptimizer
++
++def test_case(name, operations, expected_length):
++    print(f"\n=== {name} ===")
++    print("Original operations:")
++    for i, op in enumerate(operations):
++        try:
++            print(f"{i+1}. {op.__class__.__name__}: {op.option_name} = {op.option_value}")
++        except AttributeError:
++            print(f"{i+1}. {op.__class__.__name__}: (field operation)")
++    
++    optimizer = MigrationOptimizer()
++    optimized = optimizer.optimize(operations, 'test_app')
++    
++    print(f"\nOptimized operations ({len(optimized)} operations):")
++    for i, op in enumerate(optimized):
++        try:
++            print(f"{i+1}. {op.__class__.__name__}: {op.option_name} = {op.option_value}")
++        except AttributeError:
++            print(f"{i+1}. {op.__class__.__name__}: (field operation)")
++    
++    if len(optimized) == expected_length:
++        print("✓ Test passed!")
++        return True
++    else:
++        print(f"✗ Test failed. Expected {expected_length} operations, got {len(optimized)}")
++        return False
++
++def run_tests():
++    all_passed = True
++    
++    # Test 1: Original PR case
++    operations1 = [
++        AlterUniqueTogether(name='mymodel', unique_together=set()),
++        AlterIndexTogether(name='mymodel', index_together=set()),
++        AlterUniqueTogether(name='mymodel', unique_together={("col",)}),
++        AlterIndexTogether(name='mymodel', index_together={("col",)}),
++    ]
++    all_passed &= test_case("Original PR case", operations1, 2)
++    
++    # Test 2: Different model names (should optimize same-type operations)
++    operations2 = [
++        AlterUniqueTogether(name='model1', unique_together=set()),
++        AlterIndexTogether(name='model2', index_together=set()),
++        AlterUniqueTogether(name='model1', unique_together={("col",)}),
++        AlterIndexTogether(name='model2', index_together={("col",)}),
++    ]
++    all_passed &= test_case("Different model names", operations2, 2)
++    
++    # Test 3: Only one type of operation (should optimize)
++    operations3 = [
++        AlterUniqueTogether(name='mymodel', unique_together=set()),
++        AlterUniqueTogether(name='mymodel', unique_together={("col",)}),
++    ]
++    all_passed &= test_case("Only UniqueTogether", operations3, 1)
++    
++    # Test 4: Non-empty to empty (should not optimize)
++    operations4 = [
++        AlterUniqueTogether(name='mymodel', unique_together={("col",)}),
++        AlterIndexTogether(name='mymodel', index_together={("col",)}),
++        AlterUniqueTogether(name='mymodel', unique_together=set()),
++        AlterIndexTogether(name='mymodel', index_together=set()),
++    ]
++    all_passed &= test_case("Non-empty to empty", operations4, 4)
++    
++    print(f"\n{'='*50}")
++    if all_passed:
++        print("✓ All tests passed!")
++    else:
++        print("✗ Some tests failed!")
++    
++    return all_passed
++
++if __name__ == '__main__':
++    run_tests()
+diff --git a/test_different_models.py b/test_different_models.py
+new file mode 100644
+index 0000000000..63deeb16aa
+--- /dev/null
++++ b/test_different_models.py
+@@ -0,0 +1,31 @@
++#!/usr/bin/env python3
++import sys
++import os
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
++
++from django.db.migrations.operations.models import AlterUniqueTogether, AlterIndexTogether
++from django.db.migrations.optimizer import MigrationOptimizer
++
++# Test the "Different model names" case
++operations = [
++    AlterUniqueTogether(name='model1', unique_together=set()),
++    AlterIndexTogether(name='model2', index_together=set()),
++    AlterUniqueTogether(name='model1', unique_together={("col",)}),
++    AlterIndexTogether(name='model2', index_together={("col",)}),
++]
++
++print("Original operations:")
++for i, op in enumerate(operations):
++    print(f"{i+1}. {op.__class__.__name__}: name='{op.name}', {op.option_name} = {op.option_value}")
++
++optimizer = MigrationOptimizer()
++optimized = optimizer.optimize(operations, 'test_app')
++
++print(f"\nOptimized operations ({len(optimized)} operations):")
++for i, op in enumerate(optimized):
++    print(f"{i+1}. {op.__class__.__name__}: name='{op.name}', {op.option_name} = {op.option_value}")
++
++if len(optimized) == 4:
++    print("\n✓ Test passed! No optimization occurred as expected.")
++else:
++    print(f"\n✗ Test failed. Expected 4 operations, got {len(optimized)}")
+diff --git a/test_optimization.py b/test_optimization.py
+new file mode 100644
+index 0000000000..7d2a288bf8
+--- /dev/null
++++ b/test_optimization.py
+@@ -0,0 +1,49 @@
++#!/usr/bin/env python3
++import sys
++import os
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
++
++from django.db.migrations.operations.models import AlterUniqueTogether, AlterIndexTogether
++from django.db.migrations.optimizer import MigrationOptimizer
++
++def test_optimization():
++    # Create the operations as described in the PR
++    operations = [
++        AlterUniqueTogether(
++            name='mymodel',
++            unique_together=set(),
++        ),
++        AlterIndexTogether(
++            name='mymodel',
++            index_together=set(),
++        ),
++        AlterUniqueTogether(
++            name='mymodel',
++            unique_together={("col",)},
++        ),
++        AlterIndexTogether(
++            name='mymodel',
++            index_together={("col",)},
++        ),
++    ]
++    
++    print("Original operations:")
++    for i, op in enumerate(operations):
++        print(f"{i+1}. {op.__class__.__name__}: {op.option_name} = {op.option_value}")
++    
++    # Try to optimize
++    optimizer = MigrationOptimizer()
++    optimized = optimizer.optimize(operations, 'test_app')
++    
++    print(f"\nOptimized operations ({len(optimized)} operations):")
++    for i, op in enumerate(optimized):
++        print(f"{i+1}. {op.__class__.__name__}: {op.option_name} = {op.option_value}")
++    
++    # Check if optimization worked
++    if len(optimized) == 2:
++        print("\n✓ Optimization worked!")
++    else:
++        print(f"\n✗ Optimization failed. Expected 2 operations, got {len(optimized)}")
++
++if __name__ == '__main__':
++    test_optimization()

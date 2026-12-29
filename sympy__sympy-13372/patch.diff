@@ -1,0 +1,142 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..53b6d94d56
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,22 @@
++#!/usr/bin/env python3
++
++from sympy import Mul, Max, symbols
++
++def test_issue():
++    x, y = symbols('x y')
++    
++    # This works
++    print("Testing Mul(x, Max(0, y), evaluate=False).evalf():")
++    result1 = Mul(x, Max(0, y), evaluate=False).evalf()
++    print(f"Result: {result1}")
++    
++    # This fails with UnboundLocalError
++    print("\nTesting Mul(Max(0, y), x, evaluate=False).evalf():")
++    try:
++        result2 = Mul(Max(0, y), x, evaluate=False).evalf()
++        print(f"Result: {result2}")
++    except Exception as e:
++        print(f"Error: {type(e).__name__}: {e}")
++
++if __name__ == "__main__":
++    test_issue()
+diff --git a/sympy/core/evalf.py b/sympy/core/evalf.py
+index 72a5fbae52..f34908710a 100644
+--- a/sympy/core/evalf.py
++++ b/sympy/core/evalf.py
+@@ -1301,12 +1301,16 @@ def evalf(x, prec, options):
+             elif re.is_number:
+                 re = re._to_mpmath(prec, allow_ints=False)._mpf_
+                 reprec = prec
++            else:
++                raise NotImplementedError
+             if im == 0:
+                 im = None
+                 imprec = None
+             elif im.is_number:
+                 im = im._to_mpmath(prec, allow_ints=False)._mpf_
+                 imprec = prec
++            else:
++                raise NotImplementedError
+             r = re, im, reprec, imprec
+         except AttributeError:
+             raise NotImplementedError
+diff --git a/test_basic_evalf.py b/test_basic_evalf.py
+new file mode 100644
+index 0000000000..add0769f8e
+--- /dev/null
++++ b/test_basic_evalf.py
+@@ -0,0 +1,22 @@
++#!/usr/bin/env python3
++
++from sympy import Mul, Max, symbols, sin, cos, pi, S
++
++def test_basic_evalf():
++    x, y = symbols('x y')
++    
++    # Test basic evalf functionality to ensure we didn't break anything
++    test_cases = [
++        ("sin(pi/4).evalf()", sin(pi/4).evalf()),
++        ("(x + 2*y).subs({x: 1, y: 2}).evalf()", (x + 2*y).subs({x: 1, y: 2}).evalf()),
++        ("Mul(2, 3, evaluate=False).evalf()", Mul(2, 3, evaluate=False).evalf()),
++        ("Mul(x, y).subs({x: 1.5, y: 2.5}).evalf()", Mul(x, y).subs({x: 1.5, y: 2.5}).evalf()),
++    ]
++    
++    print("Testing basic evalf functionality:")
++    for description, result in test_cases:
++        print(f"{description}: {result}")
++        print()
++
++if __name__ == "__main__":
++    test_basic_evalf()
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 0000000000..dbfaff6e11
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,33 @@
++#!/usr/bin/env python3
++
++from sympy import Mul, Max, symbols, Add, sin, cos, S
++
++def test_comprehensive():
++    x, y, z = symbols('x y z')
++    
++    test_cases = [
++        # Original issue cases
++        ("Mul(x, Max(0, y), evaluate=False).evalf()", Mul(x, Max(0, y), evaluate=False).evalf()),
++        ("Mul(Max(0, y), x, evaluate=False).evalf()", Mul(Max(0, y), x, evaluate=False).evalf()),
++        
++        # Additional cases with different orders and functions
++        ("Mul(Max(1, y), x, evaluate=False).evalf()", Mul(Max(1, y), x, evaluate=False).evalf()),
++        ("Mul(x, Max(1, y), evaluate=False).evalf()", Mul(x, Max(1, y), evaluate=False).evalf()),
++        
++        # Cases with more arguments
++        ("Mul(Max(0, y), x, z, evaluate=False).evalf()", Mul(Max(0, y), x, z, evaluate=False).evalf()),
++        ("Mul(x, Max(0, y), z, evaluate=False).evalf()", Mul(x, Max(0, y), z, evaluate=False).evalf()),
++        
++        # Cases with other functions
++        ("Mul(sin(x), Max(0, y), evaluate=False).evalf()", Mul(sin(x), Max(0, y), evaluate=False).evalf()),
++        ("Mul(Max(0, y), sin(x), evaluate=False).evalf()", Mul(Max(0, y), sin(x), evaluate=False).evalf()),
++    ]
++    
++    print("Testing various cases:")
++    for description, result in test_cases:
++        print(f"{description}: {result}")
++        print(f"  Type: {type(result)}")
++        print()
++
++if __name__ == "__main__":
++    test_comprehensive()
+diff --git a/test_edge_case.py b/test_edge_case.py
+new file mode 100644
+index 0000000000..70b299c4a4
+--- /dev/null
++++ b/test_edge_case.py
+@@ -0,0 +1,20 @@
++#!/usr/bin/env python3
++
++from sympy import Mul, Max, symbols, Add, sin, cos, S
++
++def test_edge_case():
++    x, y = symbols('x y')
++    
++    # Test with a case that should raise NotImplementedError
++    print("Testing a case that should raise NotImplementedError:")
++    try:
++        # This should trigger the NotImplementedError path
++        result = Mul(Add(x, y), Max(0, y), evaluate=False).evalf()
++        print(f"Result: {result}")
++    except NotImplementedError as e:
++        print(f"Correctly raised NotImplementedError: {e}")
++    except Exception as e:
++        print(f"Unexpected error: {type(e).__name__}: {e}")
++
++if __name__ == "__main__":
++    test_edge_case()

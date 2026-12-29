@@ -1,0 +1,569 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 00000000..0541b6d9
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,48 @@
++import xarray as xr
++import numpy as np
++
++# Test case 1: center=True with window=3 (original issue)
++print("=== Test case 1: center=True with window=3 ===")
++my_data = xr.DataArray(np.arange(1,10), dims="x")
++result1 = my_data.rolling(x=3, center=True).mean().values
++result2 = [window.mean().values.item() for label, window in my_data.rolling(x=3, center=True)]
++print("Direct computation:", result1)
++print("Manual iteration: ", result2)
++print("Are they equal?", np.array_equal(result1, result2, equal_nan=True))
++print()
++
++# Test case 2: center=False with window=3 (should still work)
++print("=== Test case 2: center=False with window=3 ===")
++result1 = my_data.rolling(x=3, center=False).mean().values
++result2 = [window.mean().values.item() for label, window in my_data.rolling(x=3, center=False)]
++print("Direct computation:", result1)
++print("Manual iteration: ", result2)
++print("Are they equal?", np.array_equal(result1, result2, equal_nan=True))
++print()
++
++# Test case 3: center=True with window=5 (odd window size)
++print("=== Test case 3: center=True with window=5 ===")
++result1 = my_data.rolling(x=5, center=True).mean().values
++result2 = [window.mean().values.item() for label, window in my_data.rolling(x=5, center=True)]
++print("Direct computation:", result1)
++print("Manual iteration: ", result2)
++print("Are they equal?", np.array_equal(result1, result2, equal_nan=True))
++print()
++
++# Test case 4: center=True with window=4 (even window size)
++print("=== Test case 4: center=True with window=4 ===")
++result1 = my_data.rolling(x=4, center=True).mean().values
++result2 = [window.mean().values.item() for label, window in my_data.rolling(x=4, center=True)]
++print("Direct computation:", result1)
++print("Manual iteration: ", result2)
++print("Are they equal?", np.array_equal(result1, result2, equal_nan=True))
++print()
++
++# Test case 5: smaller array
++print("=== Test case 5: smaller array (5 elements) ===")
++small_data = xr.DataArray(np.arange(1,6), dims="x")
++result1 = small_data.rolling(x=3, center=True).mean().values
++result2 = [window.mean().values.item() for label, window in small_data.rolling(x=3, center=True)]
++print("Direct computation:", result1)
++print("Manual iteration: ", result2)
++print("Are they equal?", np.array_equal(result1, result2, equal_nan=True))
+diff --git a/corrected_iter_method.py b/corrected_iter_method.py
+new file mode 100644
+index 00000000..ad0bc0db
+--- /dev/null
++++ b/corrected_iter_method.py
+@@ -0,0 +1,29 @@
++    def __iter__(self) -> Iterator[tuple[RollingKey, DataArray]]:
++        if self.ndim > 1:
++            raise ValueError("__iter__ is only supported for 1d-rolling")
++        
++        window_size = int(self.window[0])
++        
++        if self.center[0]:
++            # Center-justified windows
++            # For each position i, create a window centered around i
++            center_offset = (window_size - 1) // 2
++            starts = np.arange(len(self.window_labels)) - center_offset
++            stops = starts + window_size
++        else:
++            # Left-justified windows (original behavior)
++            stops = np.arange(1, len(self.window_labels) + 1)
++            starts = stops - window_size
++            starts[: window_size] = 0
++        
++        # Ensure start and stop are within bounds
++        starts = np.clip(starts, 0, len(self.window_labels))
++        stops = np.clip(stops, 0, len(self.window_labels))
++        
++        for (label, start, stop) in zip(self.window_labels, starts, stops):
++            window = self.obj.isel({self.dim[0]: slice(start, stop)})
++            
++            counts = window.count(dim=self.dim[0])
++            window = window.where(counts >= self.min_periods)
++            
++            yield (label, window)
+diff --git a/debug_centering.py b/debug_centering.py
+new file mode 100644
+index 00000000..55fd9aa5
+--- /dev/null
++++ b/debug_centering.py
+@@ -0,0 +1,32 @@
++import xarray as xr
++import numpy as np
++
++# Create test data
++my_data = xr.DataArray(np.arange(1,10), dims="x")
++
++# Let's see what the rolling object looks like
++rolling_obj = my_data.rolling(x=3, center=True)
++print("Rolling object:", rolling_obj)
++print("Window labels:", rolling_obj.window_labels.values)
++print("Center:", rolling_obj.center)
++print("Window size:", rolling_obj.window)
++
++# Let's manually compute what the center-justified windows should be
++# For window size 3 with center=True, the windows should be:
++# [nan, nan, 2.0] for position 1 (index 0)
++# [nan, 1.0, 2.0] for position 2 (index 1) 
++# [1.0, 2.0, 3.0] for position 3 (index 2)
++# etc.
++
++print("\nExpected center-justified windows:")
++for i in range(len(my_data)):
++    if i == 0:
++        print(f"Position {i+1}: [nan, nan, {my_data[i+1].values}]")
++    elif i == 1:
++        print(f"Position {i+1}: [nan, {my_data[i-1].values}, {my_data[i].values}]")
++    elif i == len(my_data) - 1:
++        print(f"Position {i+1}: [{my_data[i-2].values}, {my_data[i-1].values}, nan]")
++    elif i == len(my_data) - 2:
++        print(f"Position {i+1}: [{my_data[i-1].values}, {my_data[i].values}, nan]")
++    else:
++        print(f"Position {i+1}: [{my_data[i-1].values}, {my_data[i].values}, {my_data[i+1].values}]")
+diff --git a/debug_even_window.py b/debug_even_window.py
+new file mode 100644
+index 00000000..f8a34657
+--- /dev/null
++++ b/debug_even_window.py
+@@ -0,0 +1,36 @@
++import xarray as xr
++import numpy as np
++
++# Debug even window behavior
++my_data = xr.DataArray(np.arange(1,10), dims="x")
++
++# Let's see what windows are created for even window size
++print("=== Debug even window size (4) with center=True ===")
++rolling_obj = my_data.rolling(x=4, center=True)
++
++print("Window labels:", rolling_obj.window_labels.values)
++print("Center:", rolling_obj.center)
++print("Window size:", rolling_obj.window)
++
++# Let's manually compute what the windows should be for even window size
++print("\nExpected windows for window size 4 with center=True:")
++for i in range(len(my_data)):
++    if i == 0:
++        print(f"Position {i+1}: [nan, nan, nan, {my_data[i+1].values}]")
++    elif i == 1:
++        print(f"Position {i+1}: [nan, nan, {my_data[i-1].values}, {my_data[i].values}]")
++    elif i == len(my_data) - 1:
++        print(f"Position {i+1}: [{my_data[i-3].values}, {my_data[i-2].values}, {my_data[i-1].values}, nan]")
++    elif i == len(my_data) - 2:
++        print(f"Position {i+1}: [{my_data[i-2].values}, {my_data[i-1].values}, {my_data[i].values}, nan]")
++    else:
++        print(f"Position {i+1}: [{my_data[i-2].values}, {my_data[i-1].values}, {my_data[i].values}, {my_data[i+1].values}]")
++
++# Check the actual result
++result = my_data.rolling(x=4, center=True).mean().values
++print("\nActual result:", result)
++
++# Let's see what my current implementation produces
++print("\nMy current implementation:")
++for i, (label, window) in enumerate(my_data.rolling(x=4, center=True)):
++    print(f"Position {i+1}: {window.values}")
+diff --git a/debug_even_window_specific.py b/debug_even_window_specific.py
+new file mode 100644
+index 00000000..0f1df04b
+--- /dev/null
++++ b/debug_even_window_specific.py
+@@ -0,0 +1,28 @@
++import xarray as xr
++import numpy as np
++
++# Debug the specific even window case
++my_data = xr.DataArray(np.arange(1,10), dims="x")
++print("Original data:", my_data.values)
++
++# Test center=True with window=4
++print("\n=== center=True with window=4 ===")
++rolling_obj = my_data.rolling(x=4, center=True)
++direct_result = rolling_obj.mean().values
++print("Direct computation result:", direct_result)
++
++print("\nManual iteration results:")
++manual_results = []
++for i, (label, window) in enumerate(rolling_obj):
++    mean_val = window.mean().values.item() if window.count().values.item() > 0 else np.nan
++    manual_results.append(mean_val)
++    print(f"Position {i}: label={label}, window={window.values}, mean={mean_val}")
++
++print("\nManual iteration result array:", manual_results)
++print("Are they equal?", np.array_equal(direct_result, manual_results, equal_nan=True))
++
++# Let's see the difference more clearly
++print("\nComparison:")
++print("Direct:  ", direct_result)
++print("Manual:  ", manual_results)
++print("Match:   ", [str(a) == str(b) for a, b in zip(direct_result, manual_results)])
+diff --git a/debug_iteration.py b/debug_iteration.py
+new file mode 100644
+index 00000000..a2735bf9
+--- /dev/null
++++ b/debug_iteration.py
+@@ -0,0 +1,18 @@
++import xarray as xr
++import numpy as np
++
++# Simple test to debug the iteration
++my_data = xr.DataArray(np.arange(1,4), dims="x")
++print("Original data:", my_data.values)
++
++# Test center=True with window=3
++print("\n=== center=True with window=3 ===")
++rolling_obj = my_data.rolling(x=3, center=True)
++print("Expected result from direct computation:", rolling_obj.mean().values)
++
++print("\nManual iteration results:")
++for i, (label, window) in enumerate(rolling_obj):
++    print(f"Position {i}: label={label}, window={window.values}, window size={len(window)}")
++
++print(f"\nTotal number of iterations: {len(list(rolling_obj))}")
++print(f"Length of original data: {len(my_data)}")
+diff --git a/final_iter_method.py b/final_iter_method.py
+new file mode 100644
+index 00000000..8b0ccdea
+--- /dev/null
++++ b/final_iter_method.py
+@@ -0,0 +1,37 @@
++    def __iter__(self) -> Iterator[tuple[RollingKey, DataArray]]:
++        if self.ndim > 1:
++            raise ValueError("__iter__ is only supported for 1d-rolling")
++        
++        window_size = int(self.window[0])
++        
++        if self.center[0]:
++            # Center-justified windows - match the reduction logic
++            # For even window sizes, there's an additional shift
++            if window_size % 2 == 0:
++                # Even window size: shift by 1 to match reduction behavior
++                center_offset = (window_size - 1) // 2
++                shift = 1
++            else:
++                # Odd window size: normal centering
++                center_offset = (window_size - 1) // 2
++                shift = 0
++            
++            starts = np.arange(len(self.window_labels)) - center_offset + shift
++            stops = starts + window_size
++        else:
++            # Left-justified windows (original behavior)
++            stops = np.arange(1, len(self.window_labels) + 1)
++            starts = stops - window_size
++            starts[: window_size] = 0
++        
++        # Ensure start and stop are within bounds
++        starts = np.clip(starts, 0, len(self.window_labels))
++        stops = np.clip(stops, 0, len(self.window_labels))
++        
++        for (label, start, stop) in zip(self.window_labels, starts, stops):
++            window = self.obj.isel({self.dim[0]: slice(start, stop)})
++            
++            counts = window.count(dim=self.dim[0])
++            window = window.where(counts >= self.min_periods)
++            
++            yield (label, window)
+diff --git a/fixed_iter_method.py b/fixed_iter_method.py
+new file mode 100644
+index 00000000..073f71e8
+--- /dev/null
++++ b/fixed_iter_method.py
+@@ -0,0 +1,29 @@
++    def __iter__(self) -> Iterator[tuple[RollingKey, DataArray]]:
++        if self.ndim > 1:
++            raise ValueError("__iter__ is only supported for 1d-rolling")
++        
++        window_size = int(self.window[0])
++        
++        for i, label in enumerate(self.window_labels):
++            if self.center[0]:
++                # Center-justified windows - match the reduction logic
++                # For window_size, the center is at position (window_size-1)//2
++                # So we need to adjust the start and stop accordingly
++                center_offset = (window_size - 1) // 2
++                start = i - center_offset
++                stop = start + window_size
++            else:
++                # Left-justified windows (original behavior)
++                start = max(0, i - window_size + 1)
++                stop = i + 1
++            
++            # Ensure start and stop are within bounds
++            start = max(0, start)
++            stop = min(len(self.window_labels), stop)
++            
++            window = self.obj.isel({self.dim[0]: slice(start, stop)})
++            
++            counts = window.count(dim=self.dim[0])
++            window = window.where(counts >= self.min_periods)
++            
++            yield (label, window)
+diff --git a/minimal_fix_iter_method.py b/minimal_fix_iter_method.py
+new file mode 100644
+index 00000000..03fbe84e
+--- /dev/null
++++ b/minimal_fix_iter_method.py
+@@ -0,0 +1,29 @@
++    def __iter__(self) -> Iterator[tuple[RollingKey, DataArray]]:
++        if self.ndim > 1:
++            raise ValueError("__iter__ is only supported for 1d-rolling")
++        
++        window_size = int(self.window[0])
++        
++        if self.center[0]:
++            # Center-justified windows
++            # For each position i, create a window centered around i
++            center_offset = (window_size - 1) // 2
++            stops = np.arange(len(self.window_labels)) + center_offset + 1
++            starts = stops - window_size
++        else:
++            # Left-justified windows (original behavior)
++            stops = np.arange(1, len(self.window_labels) + 1)
++            starts = stops - window_size
++            starts[: window_size] = 0
++        
++        # Ensure start and stop are within bounds
++        starts = np.maximum(starts, 0)
++        stops = np.minimum(stops, len(self.window_labels))
++        
++        for (label, start, stop) in zip(self.window_labels, starts, stops):
++            window = self.obj.isel({self.dim[0]: slice(start, stop)})
++            
++            counts = window.count(dim=self.dim[0])
++            window = window.where(counts >= self.min_periods)
++            
++            yield (label, window)
+diff --git a/new_iter_method.py b/new_iter_method.py
+new file mode 100644
+index 00000000..4a94c8ff
+--- /dev/null
++++ b/new_iter_method.py
+@@ -0,0 +1,27 @@
++    def __iter__(self) -> Iterator[tuple[RollingKey, DataArray]]:
++        if self.ndim > 1:
++            raise ValueError("__iter__ is only supported for 1d-rolling")
++        
++        window_size = int(self.window[0])
++        half_window = window_size // 2
++        
++        for i, label in enumerate(self.window_labels):
++            if self.center[0]:
++                # Center-justified windows
++                start = i - half_window
++                stop = i + half_window + 1
++            else:
++                # Left-justified windows (original behavior)
++                start = max(0, i - window_size + 1)
++                stop = i + 1
++            
++            # Ensure start and stop are within bounds
++            start = max(0, start)
++            stop = min(len(self.window_labels), stop)
++            
++            window = self.obj.isel({self.dim[0]: slice(start, stop)})
++            
++            counts = window.count(dim=self.dim[0])
++            window = window.where(counts >= self.min_periods)
++            
++            yield (label, window)
+diff --git a/proper_iter_method.py b/proper_iter_method.py
+new file mode 100644
+index 00000000..34070686
+--- /dev/null
++++ b/proper_iter_method.py
+@@ -0,0 +1,46 @@
++    def __iter__(self) -> Iterator[tuple[RollingKey, DataArray]]:
++        if self.ndim > 1:
++            raise ValueError("__iter__ is only supported for 1d-rolling")
++        
++        window_size = int(self.window[0])
++        data_len = len(self.window_labels)
++        
++        for i, label in enumerate(self.window_labels):
++            if self.center[0]:
++                # Center-justified windows
++                # Calculate window bounds to center around position i
++                half_window = (window_size - 1) // 2
++                start = i - half_window
++                stop = start + window_size
++            else:
++                # Left-justified windows (original behavior)
++                start = i - window_size + 1
++                stop = i + 1
++            
++            # Create window with proper bounds
++            if start < 0 or stop > data_len:
++                # Out of bounds - create window with NaN padding
++                window_data = np.full(window_size, np.nan)
++                
++                # Calculate valid data range
++                valid_start = max(0, start)
++                valid_stop = min(data_len, stop)
++                
++                if valid_start < valid_stop:
++                    # Copy valid data
++                    valid_data = self.obj.isel({self.dim[0]: slice(valid_start, valid_stop)}).values
++                    data_start_in_window = valid_start - start
++                    data_end_in_window = data_start_in_window + len(valid_data)
++                    window_data[data_start_in_window:data_end_in_window] = valid_data
++                
++                window = self.obj.copy(data=window_data)
++                # Adjust the coordinate to match the window
++                window = window.isel({self.dim[0]: slice(0, window_size)})
++            else:
++                # Normal case - within bounds
++                window = self.obj.isel({self.dim[0]: slice(start, stop)})
++            
++            counts = window.count(dim=self.dim[0])
++            window = window.where(counts >= self.min_periods)
++            
++            yield (label, window)
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..37e8c079
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,19 @@
++import xarray as xr
++import numpy as np
++
++# Create test data
++my_data = xr.DataArray(np.arange(1,10), dims="x")
++
++# Option 1: take a center-justified rolling average
++result1 = my_data.rolling(x=3, center=True).mean().values
++print("Result 1 (direct computation):")
++print(result1)
++
++# Option 2: try to manually iterate, but the result is not centered
++my_data_rolling = my_data.rolling(x=3, center=True)
++result2 = [window.mean().values.item() for label, window in my_data_rolling]
++print("\nResult 2 (manual iteration):")
++print(result2)
++
++# Check if they're the same
++print("\nAre they equal?", np.array_equal(result1, result2, equal_nan=True))
+diff --git a/simple_debug.py b/simple_debug.py
+new file mode 100644
+index 00000000..65ee6a5e
+--- /dev/null
++++ b/simple_debug.py
+@@ -0,0 +1,36 @@
++import xarray as xr
++import numpy as np
++
++# Simple debug to understand the iteration logic
++my_data = xr.DataArray(np.arange(1,4), dims="x")
++print("Original data:", my_data.values)
++
++# Let's manually trace through the logic
++window_size = 3
++center = True
++window_labels = my_data.x.values
++
++print("Window labels:", window_labels)
++print("Window size:", window_size)
++print("Center:", center)
++
++if center:
++    center_offset = (window_size - 1) // 2
++    shift = 1 if window_size % 2 == 0 else 0
++    print("Center offset:", center_offset)
++    print("Shift:", shift)
++    
++    starts = np.arange(len(window_labels)) - center_offset + shift
++    stops = starts + window_size
++    print("Starts:", starts)
++    print("Stops:", stops)
++    
++    # Clip to bounds
++    starts = np.clip(starts, 0, len(window_labels))
++    stops = np.clip(stops, 0, len(window_labels))
++    print("Clipped starts:", starts)
++    print("Clipped stops:", stops)
++
++print("\nExpected windows:")
++for i, (label, start, stop) in enumerate(zip(window_labels, starts, stops)):
++    print(f"Position {i}: label={label}, start={start}, stop={stop}")
+diff --git a/understand_centering.py b/understand_centering.py
+new file mode 100644
+index 00000000..ac52fd99
+--- /dev/null
++++ b/understand_centering.py
+@@ -0,0 +1,30 @@
++import xarray as xr
++import numpy as np
++
++# Understand how centering works in the reduction methods
++my_data = xr.DataArray(np.arange(1,10), dims="x")
++
++# Test different window sizes and center settings
++test_cases = [
++    (3, True),
++    (3, False),
++    (4, True),
++    (4, False),
++    (5, True),
++    (5, False)
++]
++
++for window_size, center in test_cases:
++    print(f"\n=== Window size: {window_size}, Center: {center} ===")
++    result = my_data.rolling(x=window_size, center=center).mean().values
++    print("Result:", result)
++    
++    # Count non-NaN values
++    non_nan_count = np.sum(~np.isnan(result))
++    print("Non-NaN count:", non_nan_count)
++    
++    # Find first and last non-NaN positions
++    non_nan_indices = np.where(~np.isnan(result))[0]
++    if len(non_nan_indices) > 0:
++        print("First non-NaN at position:", non_nan_indices[0])
++        print("Last non-NaN at position:", non_nan_indices[-1])
+diff --git a/xarray/core/rolling.py b/xarray/core/rolling.py
+index aef290f6..72b7db49 100644
+--- a/xarray/core/rolling.py
++++ b/xarray/core/rolling.py
+@@ -270,15 +270,31 @@ class DataArrayRolling(Rolling["DataArray"]):
+     def __iter__(self) -> Iterator[tuple[RollingKey, DataArray]]:
+         if self.ndim > 1:
+             raise ValueError("__iter__ is only supported for 1d-rolling")
+-        stops = np.arange(1, len(self.window_labels) + 1)
+-        starts = stops - int(self.window[0])
+-        starts[: int(self.window[0])] = 0
++        
++        window_size = int(self.window[0])
++        
++        if self.center[0]:
++            # Center-justified windows
++            # For each position i, create a window centered around i
++            center_offset = (window_size - 1) // 2
++            stops = np.arange(len(self.window_labels)) + center_offset + 1
++            starts = stops - window_size
++        else:
++            # Left-justified windows (original behavior)
++            stops = np.arange(1, len(self.window_labels) + 1)
++            starts = stops - window_size
++            starts[: window_size] = 0
++        
++        # Ensure start and stop are within bounds
++        starts = np.maximum(starts, 0)
++        stops = np.minimum(stops, len(self.window_labels))
++        
+         for (label, start, stop) in zip(self.window_labels, starts, stops):
+             window = self.obj.isel({self.dim[0]: slice(start, stop)})
+-
++            
+             counts = window.count(dim=self.dim[0])
+             window = window.where(counts >= self.min_periods)
+-
++            
+             yield (label, window)
+ 
+     def construct(

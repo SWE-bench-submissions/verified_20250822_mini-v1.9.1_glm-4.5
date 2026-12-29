@@ -1,0 +1,385 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..46a5e80f72
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,19 @@
++from sympy import exp
++from sympy.physics import units
++from sympy.physics.units.systems.si import SI
++
++expr = units.second / (units.ohm * units.farad)
++dim = SI._collect_factor_and_dimension(expr)[1]
++
++print(f"Expression: {expr}")
++print(f"Dimension: {dim}")
++print(f"Is dimensionless: {SI.get_dimension_system().is_dimensionless(dim)}")
++
++buggy_expr = 100 + exp(expr)
++print(f"\nTrying to process: {buggy_expr}")
++
++try:
++    result = SI._collect_factor_and_dimension(buggy_expr)
++    print(f"Success: {result}")
++except ValueError as e:
++    print(f"Error: {e}")
+diff --git a/sympy/physics/units/unitsystem.py b/sympy/physics/units/unitsystem.py
+index 3daf84c108..05d7b1b561 100644
+--- a/sympy/physics/units/unitsystem.py
++++ b/sympy/physics/units/unitsystem.py
+@@ -192,8 +192,20 @@ def _collect_factor_and_dimension(self, expr):
+         elif isinstance(expr, Function):
+             fds = [self._collect_factor_and_dimension(
+                 arg) for arg in expr.args]
+-            return (expr.func(*(f[0] for f in fds)),
+-                    *(d[1] for d in fds))
++            factors = [f[0] for f in fds]
++            dimensions = [f[1] for f in fds]
++            
++            # Check if all arguments are dimensionless
++            if all(self.get_dimension_system().is_dimensionless(dim) for dim in dimensions):
++                return (expr.func(*factors), Dimension(1))
++            else:
++                non_dimensionless_args = []
++                for i, dim in enumerate(dimensions):
++                    if not self.get_dimension_system().is_dimensionless(dim):
++                        non_dimensionless_args.append(f"arg{i+1} ({expr.args[i]}) has dimension {dim}")
++                raise ValueError(
++                    "Function \"{}\" requires dimensionless arguments, " 
++                    "but found: {}".format(expr, ", ".join(non_dimensionless_args)))
+         elif isinstance(expr, Dimension):
+             return S.One, expr
+         else:
+diff --git a/test_basic_operations.py b/test_basic_operations.py
+new file mode 100644
+index 0000000000..675d41a6f6
+--- /dev/null
++++ b/test_basic_operations.py
+@@ -0,0 +1,42 @@
++from sympy.physics import units
++from sympy.physics.units.systems.si import SI
++
++print("=== Testing basic unit operations to ensure no regression ===")
++
++# Test 1: Basic multiplication
++print("\n1. Testing basic multiplication:")
++expr1 = units.meter * units.second
++result1 = SI._collect_factor_and_dimension(expr1)
++print(f"   {expr1} -> {result1}")
++
++# Test 2: Basic division
++print("\n2. Testing basic division:")
++expr2 = units.meter / units.second
++result2 = SI._collect_factor_and_dimension(expr2)
++print(f"   {expr2} -> {result2}")
++
++# Test 3: Addition of compatible units
++print("\n3. Testing addition of compatible units:")
++expr3 = units.meter + 2 * units.meter
++result3 = SI._collect_factor_and_dimension(expr3)
++print(f"   {expr3} -> {result3}")
++
++# Test 4: Power operation
++print("\n4. Testing power operation:")
++expr4 = units.meter ** 2
++result4 = SI._collect_factor_and_dimension(expr4)
++print(f"   {expr4} -> {result4}")
++
++# Test 5: Complex expression
++print("\n5. Testing complex expression:")
++expr5 = (units.meter * units.kilogram) / (units.second ** 2)
++result5 = SI._collect_factor_and_dimension(expr5)
++print(f"   {expr5} -> {result5}")
++
++# Test 6: Dimensionless quantity
++print("\n6. Testing dimensionless quantity:")
++expr6 = units.meter / units.meter
++result6 = SI._collect_factor_and_dimension(expr6)
++print(f"   {expr6} -> {result6}")
++
++print("\n=== Basic operations testing completed ===")
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..2903ab3fae
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,59 @@
++from sympy import exp, log, sin, cos
++from sympy.physics import units
++from sympy.physics.units.systems.si import SI
++
++print("=== Testing edge cases ===")
++
++# Test 1: Nested functions with dimensionless arguments
++print("\n1. Testing nested functions:")
++expr1 = units.second / (units.ohm * units.farad)
++nested_expr = exp(sin(expr1))
++print(f"   Testing: {nested_expr}")
++try:
++    result1 = SI._collect_factor_and_dimension(nested_expr)
++    print(f"   Success: {result1}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++# Test 2: Complex expression with multiple functions
++print("\n2. Testing complex expression with multiple functions:")
++expr2a = units.second / units.second
++expr2b = units.meter / units.meter
++complex_expr = exp(expr2a) + log(expr2b)
++print(f"   Testing: {complex_expr}")
++try:
++    result2 = SI._collect_factor_and_dimension(complex_expr)
++    print(f"   Success: {result2}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++# Test 3: Function with one dimensionless and one non-dimensionless argument
++print("\n3. Testing function with mixed dimensionless/non-dimensionless arguments:")
++from sympy import Function
++class BinaryFunc(Function):
++    @classmethod
++    def eval(cls, x, y):
++        return x * y
++
++expr3a = units.second / units.second  # dimensionless
++expr3b = units.meter  # non-dimensionless
++mixed_expr = BinaryFunc(expr3a, expr3b)
++print(f"   Testing: {mixed_expr}")
++try:
++    result3 = SI._collect_factor_and_dimension(mixed_expr)
++    print(f"   Success: {result3}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++# Test 4: Power of dimensionless expression
++print("\n4. Testing power of dimensionless expression:")
++expr4 = units.second / units.second
++power_expr = exp(expr4) ** 2
++print(f"   Testing: {power_expr}")
++try:
++    result4 = SI._collect_factor_and_dimension(power_expr)
++    print(f"   Success: {result4}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++print("\n=== Edge case testing completed ===")
+diff --git a/test_fix_comprehensive.py b/test_fix_comprehensive.py
+new file mode 100644
+index 0000000000..aef0cb6755
+--- /dev/null
++++ b/test_fix_comprehensive.py
+@@ -0,0 +1,86 @@
++from sympy import exp, log, sin, cos
++from sympy.physics import units
++from sympy.physics.units.systems.si import SI
++
++print("=== Testing the fix for dimensionless function arguments ===")
++
++# Test 1: Original issue - exp with dimensionless argument
++print("\n1. Testing exp with dimensionless argument:")
++expr1 = units.second / (units.ohm * units.farad)
++print(f"   Expression: {expr1}")
++print(f"   Is dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr1)[1])}")
++
++buggy_expr1 = 100 + exp(expr1)
++print(f"   Testing: {buggy_expr1}")
++try:
++    result1 = SI._collect_factor_and_dimension(buggy_expr1)
++    print(f"   Success: {result1}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++# Test 2: exp with non-dimensionless argument (should fail)
++print("\n2. Testing exp with non-dimensionless argument:")
++expr2 = units.second
++print(f"   Expression: {expr2}")
++print(f"   Is dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr2)[1])}")
++
++buggy_expr2 = exp(expr2)
++print(f"   Testing: {buggy_expr2}")
++try:
++    result2 = SI._collect_factor_and_dimension(buggy_expr2)
++    print(f"   Success: {result2}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++# Test 3: log with dimensionless argument
++print("\n3. Testing log with dimensionless argument:")
++expr3 = units.second / units.second
++print(f"   Expression: {expr3}")
++print(f"   Is dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr3)[1])}")
++
++buggy_expr3 = log(expr3)
++print(f"   Testing: {buggy_expr3}")
++try:
++    result3 = SI._collect_factor_and_dimension(buggy_expr3)
++    print(f"   Success: {result3}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++# Test 4: sin with dimensionless argument
++print("\n4. Testing sin with dimensionless argument:")
++expr4 = units.second / units.second
++print(f"   Expression: {expr4}")
++print(f"   Is dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr4)[1])}")
++
++buggy_expr4 = sin(expr4)
++print(f"   Testing: {buggy_expr4}")
++try:
++    result4 = SI._collect_factor_and_dimension(buggy_expr4)
++    print(f"   Success: {result4}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++# Test 5: Function with multiple arguments (all dimensionless)
++print("\n5. Testing function with multiple dimensionless arguments:")
++expr5a = units.second / units.second
++expr5b = units.meter / units.meter
++print(f"   Expression 1: {expr5a}")
++print(f"   Expression 2: {expr5b}")
++print(f"   Both dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr5a)[1]) and SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr5b)[1])}")
++
++# Create a custom function for testing
++from sympy import Function
++class CustomFunc(Function):
++    @classmethod
++    def eval(cls, x, y):
++        return x + y
++
++buggy_expr5 = CustomFunc(expr5a, expr5b)
++print(f"   Testing: {buggy_expr5}")
++try:
++    result5 = SI._collect_factor_and_dimension(buggy_expr5)
++    print(f"   Success: {result5}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++print("\n=== Test completed ===")
+diff --git a/test_mixed_args.py b/test_mixed_args.py
+new file mode 100644
+index 0000000000..b5ece48239
+--- /dev/null
++++ b/test_mixed_args.py
+@@ -0,0 +1,59 @@
++from sympy import exp, log, sin, cos
++from sympy.physics import units
++from sympy.physics.units.systems.si import SI
++
++print("=== Testing mixed dimensionless/non-dimensionless arguments ===")
++
++# Test function with mixed arguments
++from sympy import Function
++class TestFunc(Function):
++    @classmethod
++    def eval(cls, x, y):
++        return x + y
++
++# Case 1: First argument dimensionless, second non-dimensionless
++print("\n1. First argument dimensionless, second non-dimensionless:")
++expr1a = units.second / units.second  # dimensionless
++expr1b = units.meter  # non-dimensionless
++print(f"   Arg1: {expr1a}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr1a)[1])}")
++print(f"   Arg2: {expr1b}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr1b)[1])}")
++
++mixed_expr1 = TestFunc(expr1a, expr1b)
++print(f"   Testing: {mixed_expr1}")
++try:
++    result1 = SI._collect_factor_and_dimension(mixed_expr1)
++    print(f"   Success: {result1}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++# Case 2: First argument non-dimensionless, second dimensionless
++print("\n2. First argument non-dimensionless, second dimensionless:")
++expr2a = units.meter  # non-dimensionless
++expr2b = units.second / units.second  # dimensionless
++print(f"   Arg1: {expr2a}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr2a)[1])}")
++print(f"   Arg2: {expr2b}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr2b)[1])}")
++
++mixed_expr2 = TestFunc(expr2a, expr2b)
++print(f"   Testing: {mixed_expr2}")
++try:
++    result2 = SI._collect_factor_and_dimension(mixed_expr2)
++    print(f"   Success: {result2}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++# Case 3: Both arguments non-dimensionless
++print("\n3. Both arguments non-dimensionless:")
++expr3a = units.meter  # non-dimensionless
++expr3b = units.second  # non-dimensionless
++print(f"   Arg1: {expr3a}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr3a)[1])}")
++print(f"   Arg2: {expr3b}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr3b)[1])}")
++
++mixed_expr3 = TestFunc(expr3a, expr3b)
++print(f"   Testing: {mixed_expr3}")
++try:
++    result3 = SI._collect_factor_and_dimension(mixed_expr3)
++    print(f"   Success: {result3}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++print("\n=== Mixed argument testing completed ===")
+diff --git a/test_pure_function.py b/test_pure_function.py
+new file mode 100644
+index 0000000000..a6e93c0487
+--- /dev/null
++++ b/test_pure_function.py
+@@ -0,0 +1,57 @@
++from sympy import exp, log, sin, cos
++from sympy.physics import units
++from sympy.physics.units.systems.si import SI
++
++print("=== Testing pure functions (no evaluation) ===")
++
++# Create a function that doesn't evaluate
++from sympy import Function
++class PureFunc(Function):
++    pass  # No eval method, so it won't evaluate
++
++# Test 1: Pure function with dimensionless arguments
++print("\n1. Pure function with dimensionless arguments:")
++expr1a = units.second / units.second  # dimensionless
++expr1b = units.meter / units.meter  # dimensionless
++print(f"   Arg1: {expr1a}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr1a)[1])}")
++print(f"   Arg2: {expr1b}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr1b)[1])}")
++
++pure_expr1 = PureFunc(expr1a, expr1b)
++print(f"   Testing: {pure_expr1}")
++try:
++    result1 = SI._collect_factor_and_dimension(pure_expr1)
++    print(f"   Success: {result1}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++# Test 2: Pure function with mixed arguments
++print("\n2. Pure function with mixed arguments:")
++expr2a = units.second / units.second  # dimensionless
++expr2b = units.meter  # non-dimensionless
++print(f"   Arg1: {expr2a}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr2a)[1])}")
++print(f"   Arg2: {expr2b}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr2b)[1])}")
++
++pure_expr2 = PureFunc(expr2a, expr2b)
++print(f"   Testing: {pure_expr2}")
++try:
++    result2 = SI._collect_factor_and_dimension(pure_expr2)
++    print(f"   Success: {result2}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++# Test 3: Pure function with non-dimensionless arguments
++print("\n3. Pure function with non-dimensionless arguments:")
++expr3a = units.meter  # non-dimensionless
++expr3b = units.second  # non-dimensionless
++print(f"   Arg1: {expr3a}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr3a)[1])}")
++print(f"   Arg2: {expr3b}, dimensionless: {SI.get_dimension_system().is_dimensionless(SI._collect_factor_and_dimension(expr3b)[1])}")
++
++pure_expr3 = PureFunc(expr3a, expr3b)
++print(f"   Testing: {pure_expr3}")
++try:
++    result3 = SI._collect_factor_and_dimension(pure_expr3)
++    print(f"   Success: {result3}")
++except ValueError as e:
++    print(f"   Error: {e}")
++
++print("\n=== Pure function testing completed ===")

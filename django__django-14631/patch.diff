@@ -1,0 +1,743 @@
+diff --git a/add_did_change_method.py b/add_did_change_method.py
+new file mode 100644
+index 0000000000..ee5a75a67a
+--- /dev/null
++++ b/add_did_change_method.py
+@@ -0,0 +1,52 @@
++#!/usr/bin/env python3
++"""
++Script to properly add _did_change method to BoundField class
++"""
++
++# Read the current boundfield.py file
++with open('./django/forms/boundfield.py', 'r') as f:
++    lines = f.readlines()
++
++# Find the line with "@cached_property" that precedes "def initial(self):"
++target_line = None
++for i, line in enumerate(lines):
++    if line.strip() == "@cached_property" and i+1 < len(lines) and "def initial(self):" in lines[i+1]:
++        target_line = i
++        break
++
++if target_line is not None:
++    # Define the new method with proper indentation
++    new_method = [
++        "    def _did_change(self):\n",
++        "        \"\"\"\n",
++        "        Return True if this field's data differs from its initial value.\n",
++        "        \"\"\"\n",
++        "        data_value = self.form._field_data_value(self.field, self.html_name)\n",
++        "        if not self.field.show_hidden_initial:\n",
++        "            # Use the BoundField's initial as this is the value passed to\n",
++        "            # the widget.\n",
++        "            initial_value = self.initial\n",
++        "        else:\n",
++        "            initial_prefixed_name = self.form.add_initial_prefix(self.name)\n",
++        "            hidden_widget = self.field.hidden_widget()\n",
++        "            try:\n",
++        "                initial_value = self.field.to_python(\n",
++        "                    self.form._widget_data_value(hidden_widget, initial_prefixed_name)\n",
++        "                )\n",
++        "            except ValidationError:\n",
++        "                # Always assume data has changed if validation fails.\n",
++        "                return True\n",
++        "        return self.field.has_changed(initial_value, data_value)\n",
++        "\n"
++    ]
++    
++    # Insert the new method before the target line
++    lines[target_line:target_line] = new_method
++    
++    # Write the modified content back
++    with open('./django/forms/boundfield.py', 'w') as f:
++        f.writelines(lines)
++    
++    print("Successfully added _did_change method to BoundField class")
++else:
++    print("Could not find the target location to insert the method")
+diff --git a/boundfield_patch.py b/boundfield_patch.py
+new file mode 100644
+index 0000000000..726caa6b9a
+--- /dev/null
++++ b/boundfield_patch.py
+@@ -0,0 +1,48 @@
++#!/usr/bin/env python3
++"""
++Script to add _did_change method to BoundField class
++"""
++
++import re
++
++# Read the current boundfield.py file
++with open('./django/forms/boundfield.py', 'r') as f:
++    content = f.read()
++
++# Define the new method to add
++new_method = '''    def _did_change(self):
++        """
++        Return True if this field's data differs from its initial value.
++        """
++        data_value = self.form._field_data_value(self.field, self.html_name)
++        if not self.field.show_hidden_initial:
++            # Use the BoundField's initial as this is the value passed to
++            # the widget.
++            initial_value = self.initial
++        else:
++            initial_prefixed_name = self.form.add_initial_prefix(self.name)
++            hidden_widget = self.field.hidden_widget()
++            try:
++                initial_value = self.field.to_python(
++                    self.form._widget_data_value(hidden_widget, initial_prefixed_name)
++                )
++            except ValidationError:
++                # Always assume data has changed if validation fails.
++                return True
++        return self.field.has_changed(initial_value, data_value)
++
++'''
++
++# Find the location to insert the method (after the @cached_property decorator before the initial property)
++# Look for the pattern: @cached_property followed by def initial
++pattern = r'(@cached_property\s+def initial\(self\):)'
++replacement = new_method + r'\1'
++
++# Apply the replacement
++new_content = re.sub(pattern, replacement, content)
++
++# Write the modified content back
++with open('./django/forms/boundfield.py', 'w') as f:
++    f.write(new_content)
++
++print("Added _did_change method to BoundField class")
+diff --git a/django/forms/boundfield.py b/django/forms/boundfield.py
+index 88adadb37d..4b052ffad1 100644
+--- a/django/forms/boundfield.py
++++ b/django/forms/boundfield.py
+@@ -1,6 +1,7 @@
+ import datetime
+ import re
+ 
++from django.core.exceptions import ValidationError
+ from django.forms.utils import flatatt, pretty_name
+ from django.forms.widgets import Textarea, TextInput
+ from django.utils.functional import cached_property
+@@ -209,6 +210,31 @@ class BoundField:
+         id_ = widget.attrs.get('id') or self.auto_id
+         return widget.id_for_label(id_)
+ 
++
++
++
++
++    def _did_change(self):
++        """
++        Return True if this field's data differs from its initial value.
++        """
++        data_value = self.form._field_data_value(self.field, self.html_name)
++        if not self.field.show_hidden_initial:
++            # Use the BoundField's initial as this is the value passed to
++            # the widget.
++            initial_value = self.initial
++        else:
++            initial_prefixed_name = self.form.add_initial_prefix(self.name)
++            hidden_widget = self.field.hidden_widget()
++            try:
++                initial_value = self.field.to_python(
++                    self.form._widget_data_value(hidden_widget, initial_prefixed_name)
++                )
++            except ValidationError:
++                # Always assume data has changed if validation fails.
++                return True
++        return self.field.has_changed(initial_value, data_value)
++
+     @cached_property
+     def initial(self):
+         data = self.form.get_initial_for_field(self.field, self.name)
+diff --git a/django/forms/forms.py b/django/forms/forms.py
+index d14037bfe9..2fb74a9575 100644
+--- a/django/forms/forms.py
++++ b/django/forms/forms.py
+@@ -387,14 +387,16 @@ class BaseForm:
+         self._post_clean()
+ 
+     def _clean_fields(self):
+-        for name, field in self.fields.items():
++        for name in self.fields:
++            bf = self[name]
++            field = bf.field
+             if field.disabled:
+-                value = self.get_initial_for_field(field, name)
++                value = bf.initial
+             else:
+-                value = self._field_data_value(field, self.add_prefix(name))
++                value = bf.data
+             try:
+                 if isinstance(field, FileField):
+-                    initial = self.get_initial_for_field(field, name)
++                    initial = bf.initial
+                     value = field.clean(value, initial)
+                 else:
+                     value = field.clean(value)
+@@ -436,27 +438,7 @@ class BaseForm:
+ 
+     @cached_property
+     def changed_data(self):
+-        data = []
+-        for name, field in self.fields.items():
+-            data_value = self._field_data_value(field, self.add_prefix(name))
+-            if not field.show_hidden_initial:
+-                # Use the BoundField's initial as this is the value passed to
+-                # the widget.
+-                initial_value = self[name].initial
+-            else:
+-                initial_prefixed_name = self.add_initial_prefix(name)
+-                hidden_widget = field.hidden_widget()
+-                try:
+-                    initial_value = field.to_python(
+-                        self._widget_data_value(hidden_widget, initial_prefixed_name)
+-                    )
+-                except ValidationError:
+-                    # Always assume data has changed if validation fails.
+-                    data.append(name)
+-                    continue
+-            if field.has_changed(initial_value, data_value):
+-                data.append(name)
+-        return data
++        return [name for name in self.fields if self[name]._did_change()]
+ 
+     @property
+     def media(self):
+diff --git a/final_test.py b/final_test.py
+new file mode 100644
+index 0000000000..80d5fab08b
+--- /dev/null
++++ b/final_test.py
+@@ -0,0 +1,63 @@
++#!/usr/bin/env python3
++"""
++Final test to verify all changes work correctly
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++from django import forms
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++def test_form_functionality():
++    """Test that basic form functionality still works after our changes."""
++    print("=== Final Functionality Test ===")
++    
++    class TestForm(forms.Form):
++        name = forms.CharField(max_length=100)
++        email = forms.EmailField()
++        age = forms.IntegerField(initial=25)
++    
++    # Test with valid data
++    form_data = {'name': 'John Doe', 'email': 'john@example.com', 'age': '30'}
++    form = TestForm(data=form_data)
++    
++    print(f"Form is valid: {form.is_valid()}")
++    print(f"Changed data: {form.changed_data}")
++    print(f"Has changed: {form.has_changed()}")
++    
++    if form.is_valid():
++        print(f"Cleaned data: {form.cleaned_data}")
++    
++    # Test with invalid data
++    invalid_data = {'name': '', 'email': 'invalid-email', 'age': 'not_a_number'}
++    form2 = TestForm(data=invalid_data)
++    
++    print(f"\nForm2 is valid: {form2.is_valid()}")
++    print(f"Form2 errors: {form2.errors}")
++    print(f"Form2 changed data: {form2.changed_data}")
++    
++    print("\n=== Test completed successfully! ===")
++
++if __name__ == '__main__':
++    test_form_functionality()
+diff --git a/fix_changed_data_method.py b/fix_changed_data_method.py
+new file mode 100644
+index 0000000000..a93b719c8f
+--- /dev/null
++++ b/fix_changed_data_method.py
+@@ -0,0 +1,25 @@
++#!/usr/bin/env python3
++"""
++Script to fix the changed_data method to use existing BaseForm methods
++"""
++
++import re
++
++# Read the current forms.py file
++with open('./django/forms/forms.py', 'r') as f:
++    content = f.read()
++
++# Fix the changed_data method to use existing iteration mechanism
++old_changed_data = r'@cached_property\s+def changed_data\(self\):\s+return \[name for name, bf in self\._bound_items\(\) if bf\._did_change\(\)\]'
++new_changed_data = '''@cached_property
++    def changed_data(self):
++        return [name for name in self.fields if self[name]._did_change()]'''
++
++# Apply the replacement
++new_content = re.sub(old_changed_data, new_changed_data, content, flags=re.DOTALL)
++
++# Write the modified content back
++with open('./django/forms/forms.py', 'w') as f:
++    f.write(new_content)
++
++print("Fixed changed_data method to use existing BaseForm methods")
+diff --git a/fix_clean_fields_method.py b/fix_clean_fields_method.py
+new file mode 100644
+index 0000000000..f313f558aa
+--- /dev/null
++++ b/fix_clean_fields_method.py
+@@ -0,0 +1,43 @@
++#!/usr/bin/env python3
++"""
++Script to fix the _clean_fields method to use existing BaseForm methods
++"""
++
++import re
++
++# Read the current forms.py file
++with open('./django/forms/forms.py', 'r') as f:
++    content = f.read()
++
++# Fix the _clean_fields method to use existing iteration mechanism
++old_clean_fields = r'def _clean_fields\(self\):\s+for name, bf in self\._bound_items\(\):(.*?except ValidationError as e:\s+self\.add_error\(name, e\))'
++
++new_clean_fields = '''def _clean_fields(self):
++        for name in self.fields:
++            bf = self[name]
++            field = bf.field
++            if field.disabled:
++                value = bf.initial
++            else:
++                value = bf.data
++            try:
++                if isinstance(field, FileField):
++                    initial = bf.initial
++                    value = field.clean(value, initial)
++                else:
++                    value = field.clean(value)
++                self.cleaned_data[name] = value
++                if hasattr(self, 'clean_%s' % name):
++                    value = getattr(self, 'clean_%s' % name)()
++                    self.cleaned_data[name] = value
++            except ValidationError as e:
++                self.add_error(name, e)'''
++
++# Apply the replacement
++new_content = re.sub(old_clean_fields, new_clean_fields, content, flags=re.DOTALL)
++
++# Write the modified content back
++with open('./django/forms/forms.py', 'w') as f:
++    f.write(new_content)
++
++print("Fixed _clean_fields method to use existing BaseForm methods")
+diff --git a/fix_indentation.py b/fix_indentation.py
+new file mode 100644
+index 0000000000..1a44387fbe
+--- /dev/null
++++ b/fix_indentation.py
+@@ -0,0 +1,43 @@
++#!/usr/bin/env python3
++"""
++Script to fix the indentation of the _did_change method in BoundField class
++"""
++
++import re
++
++# Read the current boundfield.py file
++with open('./django/forms/boundfield.py', 'r') as f:
++    content = f.read()
++
++# Fix the indentation of the _did_change method
++# Replace the incorrectly indented method with properly indented one
++pattern = r'(\s+)def _did_change\(self\):(.*?)(@cached_property)'
++replacement = r'\1def _did_change(self):\2\1@cached_property'
++
++# Apply the replacement with proper handling of multiline content
++def fix_indentation(match):
++    indent = match.group(1)
++    method_body = match.group(2)
++    next_decorator = match.group(3)
++    
++    # Fix indentation of each line in method body
++    lines = method_body.split('\n')
++    fixed_lines = []
++    for i, line in enumerate(lines):
++        if i == 0:  # First line (docstring) - already has proper indentation
++            fixed_lines.append(line)
++        elif line.strip():  # Non-empty lines
++            fixed_lines.append(indent + '    ' + line.strip())
++        else:  # Empty lines
++            fixed_lines.append(line)
++    
++    fixed_method_body = '\n'.join(fixed_lines)
++    return f'{indent}def _did_change(self):{fixed_method_body}\n{indent}{next_decorator}'
++
++new_content = re.sub(pattern, fix_indentation, content, flags=re.DOTALL)
++
++# Write the modified content back
++with open('./django/forms/boundfield.py', 'w') as f:
++    f.write(new_content)
++
++print("Fixed indentation of _did_change method")
+diff --git a/test_consistency.py b/test_consistency.py
+new file mode 100644
+index 0000000000..5668979f5c
+--- /dev/null
++++ b/test_consistency.py
+@@ -0,0 +1,80 @@
++#!/usr/bin/env python3
++"""
++Test script to verify that our changes make the values accessed via BoundField consistent
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++from django import forms
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Create a test form
++class TestForm(forms.Form):
++    test_field = forms.DateTimeField(initial=lambda: '2023-01-01 12:00:00')
++    regular_field = forms.CharField(initial='test_value')
++
++def test_consistency():
++    """Test that values accessed via BoundField are consistent."""
++    print("=== Testing Consistency After Changes ===")
++    
++    # Create form with bound data
++    form = TestForm(data={'test_field': '2023-01-01 12:00:00', 'regular_field': 'test_value'})
++    
++    print("\n--- Testing _clean_fields() access via BoundField ---")
++    for name in form.fields:
++        bf = form[name]
++        field = bf.field
++        if field.disabled:
++            clean_fields_value = bf.initial
++        else:
++            clean_fields_value = bf.data
++        print(f"Field {name}: _clean_fields() would use: {clean_fields_value} (type: {type(clean_fields_value)})")
++        print(f"Field {name}: BoundField.initial: {bf.initial} (type: {type(bf.initial)})")
++        print(f"Field {name}: Values are equal: {clean_fields_value == bf.initial}")
++        print(f"Field {name}: Values are same type: {type(clean_fields_value) == type(bf.initial)}")
++    
++    print("\n--- Testing changed_data via BoundField._did_change() ---")
++    changed_data = form.changed_data
++    print(f"changed_data: {changed_data}")
++    print(f"Has changed? {form.has_changed()}")
++    
++    # Test each field individually
++    for name in form.fields:
++        bf = form[name]
++        did_change = bf._did_change()
++        print(f"Field {name}: _did_change() = {did_change}")
++    
++    print("\n--- Testing with different data ---")
++    form2 = TestForm(data={'test_field': '2023-01-01 15:00:00', 'regular_field': 'different_value'})
++    changed_data2 = form2.changed_data
++    print(f"Form2 changed_data: {changed_data2}")
++    print(f"Form2 has changed? {form2.has_changed()}")
++    
++    for name in form2.fields:
++        bf = form2[name]
++        did_change = bf._did_change()
++        print(f"Form2 Field {name}: _did_change() = {did_change}")
++
++if __name__ == '__main__':
++    test_consistency()
+diff --git a/test_issue_reproduction.py b/test_issue_reproduction.py
+new file mode 100644
+index 0000000000..5cbbf1bff1
+--- /dev/null
++++ b/test_issue_reproduction.py
+@@ -0,0 +1,69 @@
++#!/usr/bin/env python3
++"""
++Test script to reproduce the issue described in the PR.
++This script demonstrates that form._clean_fields() can return a different value 
++from form[name].initial when they should be the same.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++from django import forms
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Create a test form
++class TestForm(forms.Form):
++    test_field = forms.DateTimeField(initial=lambda: '2023-01-01 12:00:00')
++
++def test_current_behavior():
++    """Test the current behavior to show the inconsistency."""
++    print("=== Testing Current Behavior ===")
++    
++    # Create form with bound data
++    form = TestForm(data={'test_field': '2023-01-01 12:00:00'})
++    
++    # Get the initial value through BoundField
++    bound_field_initial = form['test_field'].initial
++    print(f"form['test_field'].initial: {bound_field_initial}")
++    print(f"Type: {type(bound_field_initial)}")
++    
++    # Get the value that would be used in _clean_fields
++    field = form.fields['test_field']
++    if field.disabled:
++        clean_fields_value = form.get_initial_for_field(field, 'test_field')
++    else:
++        clean_fields_value = form._field_data_value(field, form.add_prefix('test_field'))
++    print(f"_clean_fields() would use: {clean_fields_value}")
++    print(f"Type: {type(clean_fields_value)}")
++    
++    # Check if they're the same
++    print(f"Are they equal? {bound_field_initial == clean_fields_value}")
++    print(f"Are they the same type? {type(bound_field_initial) == type(clean_fields_value)}")
++    
++    print("\n=== Testing changed_data behavior ===")
++    changed_data = form.changed_data
++    print(f"changed_data: {changed_data}")
++    print(f"Has changed? {form.has_changed()}")
++
++if __name__ == '__main__':
++    test_current_behavior()
+diff --git a/test_issue_reproduction_detailed.py b/test_issue_reproduction_detailed.py
+new file mode 100644
+index 0000000000..db008d6ebf
+--- /dev/null
++++ b/test_issue_reproduction_detailed.py
+@@ -0,0 +1,89 @@
++#!/usr/bin/env python3
++"""
++Detailed test script to understand the changed_data logic.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++from django import forms
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Create a test form
++class TestForm(forms.Form):
++    test_field = forms.DateTimeField(initial=lambda: '2023-01-01 12:00:00')
++
++def test_detailed_behavior():
++    """Test the detailed behavior of changed_data logic."""
++    print("=== Detailed Analysis of changed_data Logic ===")
++    
++    # Create form with bound data
++    form = TestForm(data={'test_field': '2023-01-01 12:00:00'})
++    
++    # Manually walk through the changed_data logic
++    for name, field in form.fields.items():
++        print(f"\n--- Processing field: {name} ---")
++        
++        # Get data_value (what _clean_fields uses)
++        data_value = form._field_data_value(field, form.add_prefix(name))
++        print(f"data_value: {data_value}")
++        print(f"data_value type: {type(data_value)}")
++        
++        # Get initial_value (what BoundField uses)
++        if not field.show_hidden_initial:
++            initial_value = form[name].initial
++        else:
++            initial_prefixed_name = form.add_initial_prefix(name)
++            hidden_widget = field.hidden_widget()
++            try:
++                initial_value = field.to_python(
++                    form._widget_data_value(hidden_widget, initial_prefixed_name)
++                )
++            except Exception as e:
++                print(f"Error getting initial_value: {e}")
++                initial_value = None
++        
++        print(f"initial_value: {initial_value}")
++        print(f"initial_value type: {type(initial_value)}")
++        
++        # Check if field has changed
++        has_changed = field.has_changed(initial_value, data_value)
++        print(f"field.has_changed({initial_value}, {data_value}): {has_changed}")
++        
++        # Let's also check what the field.to_python method does
++        try:
++            data_converted = field.to_python(data_value)
++            print(f"field.to_python(data_value): {data_converted}")
++            print(f"field.to_python(data_value) type: {type(data_converted)}")
++        except Exception as e:
++            print(f"Error converting data_value: {e}")
++        
++        try:
++            initial_converted = field.to_python(initial_value)
++            print(f"field.to_python(initial_value): {initial_converted}")
++            print(f"field.to_python(initial_value) type: {type(initial_converted)}")
++        except Exception as e:
++            print(f"Error converting initial_value: {e}")
++
++if __name__ == '__main__':
++    test_detailed_behavior()
+diff --git a/update_changed_data.py b/update_changed_data.py
+new file mode 100644
+index 0000000000..5ef2eed928
+--- /dev/null
++++ b/update_changed_data.py
+@@ -0,0 +1,25 @@
++#!/usr/bin/env python3
++"""
++Script to update BaseForm.changed_data to use the new BoundField._did_change method
++"""
++
++import re
++
++# Read the current forms.py file
++with open('./django/forms/forms.py', 'r') as f:
++    content = f.read()
++
++# Find and replace the changed_data method
++old_method_pattern = r'(@cached_property\s+def changed_data\(self\):.*?return data)'
++new_method = '''@cached_property
++    def changed_data(self):
++        return [name for name, bf in self._bound_items() if bf._did_change()]'''
++
++# Apply the replacement
++new_content = re.sub(old_method_pattern, new_method, content, flags=re.DOTALL)
++
++# Write the modified content back
++with open('./django/forms/forms.py', 'w') as f:
++    f.write(new_content)
++
++print("Updated BaseForm.changed_data to use BoundField._did_change()")
+diff --git a/update_clean_fields.py b/update_clean_fields.py
+new file mode 100644
+index 0000000000..ea6e9c887c
+--- /dev/null
++++ b/update_clean_fields.py
+@@ -0,0 +1,42 @@
++#!/usr/bin/env python3
++"""
++Script to update BaseForm._clean_fields to access values via BoundField objects
++"""
++
++import re
++
++# Read the current forms.py file
++with open('./django/forms/forms.py', 'r') as f:
++    content = f.read()
++
++# Find and replace the _clean_fields method
++old_method_pattern = r'(def _clean_fields\(self\):.*?except ValidationError as e:\s*self\.add_error\(name, e\))'
++
++new_method = '''def _clean_fields(self):
++        for name, bf in self._bound_items():
++            field = bf.field
++            if field.disabled:
++                value = bf.initial
++            else:
++                value = bf.data
++            try:
++                if isinstance(field, FileField):
++                    initial = bf.initial
++                    value = field.clean(value, initial)
++                else:
++                    value = field.clean(value)
++                self.cleaned_data[name] = value
++                if hasattr(self, 'clean_%s' % name):
++                    value = getattr(self, 'clean_%s' % name)()
++                    self.cleaned_data[name] = value
++            except ValidationError as e:
++                self.add_error(name, e)'''
++
++# Apply the replacement
++new_content = re.sub(old_method_pattern, new_method, content, flags=re.DOTALL)
++
++# Write the modified content back
++with open('./django/forms/forms.py', 'w') as f:
++    f.write(new_content)
++
++print("Updated BaseForm._clean_fields to access values via BoundField objects")

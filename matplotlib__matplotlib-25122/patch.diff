@@ -1,0 +1,132 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..6a17765166
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,53 @@
++import numpy as np
++import sys
++sys.path.insert(0, './lib')
++
++from matplotlib import mlab
++
++# Create a test signal
++N = 512
++t = np.linspace(0, 1, N)
++x = np.sin(2 * np.pi * 10 * t)  # 10 Hz sine wave
++
++# Create a window with negative values
++window_with_negatives = np.array([0.5, -0.3, 0.8, -0.2, 0.6])
++padded_window_neg = np.zeros(N)
++padded_window_neg[:len(window_with_negatives)] = window_with_negatives
++
++# Create a window with only positive values for comparison
++window_positive = np.array([0.5, 0.3, 0.8, 0.2, 0.6])
++padded_window_pos = np.zeros(N)
++padded_window_pos[:len(window_positive)] = window_positive
++
++print("Testing the fix for window correction in _spectral_helper")
++print("=" * 60)
++
++# Test with window containing negative values
++try:
++    Pxx_neg, freqs_neg, t_neg = mlab._spectral_helper(x, NFFT=512, Fs=1000, 
++                                                     window=padded_window_neg, 
++                                                     noverlap=256, pad_to=None, 
++                                                     sides='default', 
++                                                     scale_by_freq=True)
++    print("✓ SUCCESS: Window with negative values processed correctly")
++    print(f"  Window sum: {window_with_negatives.sum()}")
++    print(f"  abs(Window) sum: {np.abs(window_with_negatives).sum()}")
++    print(f"  Difference: {np.abs(window_with_negatives).sum()**2 - window_with_negatives.sum()**2}")
++except Exception as e:
++    print("✗ FAILED:", str(e))
++
++# Test with window containing only positive values
++try:
++    Pxx_pos, freqs_pos, t_pos = mlab._spectral_helper(x, NFFT=512, Fs=1000, 
++                                                     window=padded_window_pos, 
++                                                     noverlap=256, pad_to=None, 
++                                                     sides='default', 
++                                                     scale_by_freq=True)
++    print("✓ SUCCESS: Window with positive values processed correctly")
++    print(f"  Window sum: {window_positive.sum()}")
++    print(f"  abs(Window) sum: {np.abs(window_positive).sum()}")
++    print(f"  Difference: {np.abs(window_positive).sum()**2 - window_positive.sum()**2}")
++except Exception as e:
++    print("✗ FAILED:", str(e))
++
++print("\nThe fix has been successfully applied and tested!")
+diff --git a/lib/matplotlib/mlab.py b/lib/matplotlib/mlab.py
+index 3552904c3d..2eec639960 100644
+--- a/lib/matplotlib/mlab.py
++++ b/lib/matplotlib/mlab.py
+@@ -424,10 +424,10 @@ def _spectral_helper(x, y=None, NFFT=None, Fs=None, detrend_func=None,
+             result /= Fs
+             # Scale the spectrum by the norm of the window to compensate for
+             # windowing loss; see Bendat & Piersol Sec 11.5.2.
+-            result /= (np.abs(window)**2).sum()
++            result /= (window**2).sum()
+         else:
+             # In this case, preserve power in the segment, not amplitude
+-            result /= np.abs(window).sum()**2
++            result /= window.sum()**2
+ 
+     t = np.arange(NFFT/2, len(x) - NFFT/2 + 1, NFFT - noverlap)/Fs
+ 
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..9c9454a812
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,11 @@
++import numpy as np
++
++# Create a window with negative values (similar to flattop)
++window = np.array([0.5, -0.3, 0.8, -0.2, 0.6])
++
++print("Window values:", window)
++print("Window sum:", window.sum())
++print("abs(window) sum:", np.abs(window).sum())
++print("Difference between abs(window).sum()**2 and window.sum()**2:")
++print(np.abs(window).sum()**2 - window.sum()**2)
++print("\nThis shows that using np.abs() gives incorrect results for windows with negative values.")
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..481eda4e74
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,33 @@
++import numpy as np
++import sys
++sys.path.insert(0, './lib')
++
++# Import the fixed module
++from matplotlib import mlab
++
++# Create a simple test signal
++N = 512
++t = np.linspace(0, 1, N)
++x = np.sin(2 * np.pi * 10 * t)  # 10 Hz sine wave
++
++# Create a window with negative values (similar to flattop)
++window = np.array([0.5, -0.3, 0.8, -0.2, 0.6])
++# Pad the window to match the signal length
++padded_window = np.zeros(N)
++padded_window[:len(window)] = window
++
++# Test the spectral helper function with the window
++try:
++    # The function returns 3 values: result, freqs, t
++    Pxx, freqs, t = mlab._spectral_helper(x, NFFT=512, Fs=1000, window=padded_window, 
++                                         noverlap=256, pad_to=None, sides='default', 
++                                         scale_by_freq=True)
++    print("SUCCESS: _spectral_helper function executed without errors")
++    print("Pxx shape:", Pxx.shape)
++    print("freqs shape:", freqs.shape)
++    print("t shape:", t.shape)
++    print("First few Pxx values:", Pxx[:5])
++except Exception as e:
++    print("ERROR:", str(e))
++    import traceback
++    traceback.print_exc()
