@@ -1,0 +1,400 @@
+diff --git a/direct_test.py b/direct_test.py
+new file mode 100644
+index 0000000000..7a0f5a4301
+--- /dev/null
++++ b/direct_test.py
+@@ -0,0 +1,91 @@
++#!/usr/bin/env python
++"""
++Direct test of the runserver command to verify the fix.
++"""
++
++import re
++import sys
++import os
++from datetime import datetime
++
++# Add the django directory to the path
++sys.path.insert(0, '/django')
++
++# Set up minimal Django environment
++os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'test_settings')
++
++import django
++from django.conf import settings
++from django.core.management.commands.runserver import Command
++
++# Configure Django with minimal settings
++if not settings.configured:
++    settings.configure(
++        SECRET_KEY='test-key-for-testing-only',
++        DEBUG=True,
++        ALLOWED_HOSTS=['*'],
++        INSTALLED_APPS=[],
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        }
++    )
++
++django.setup()
++
++def test_address_display():
++    """Test the address display logic directly."""
++    command = Command()
++    
++    # Test cases: (input_addrport, expected_display_addr)
++    test_cases = [
++        ("0:8000", "0.0.0.0"),
++        ("0.0.0.0:8000", "0.0.0.0"),
++        ("127.0.0.1:8000", "127.0.0.1"),
++        ("localhost:8000", "localhost"),
++        ("8000", "127.0.0.1"),  # default address
++    ]
++    
++    for addrport, expected_addr in test_cases:
++        print(f"Testing: {addrport}")
++        
++        # Simulate the address parsing logic from the handle method
++        if not addrport:
++            command.addr = ""
++            command.port = "8000"
++        else:
++            from django.utils.regex_helper import _lazy_re_compile
++            naiveip_re = _lazy_re_compile(
++                r"""^(?:
++(?P<addr>
++    (?P<ipv4>\d{1,3}(?:\.\d{1,3}){3}) |         # IPv4 address
++    (?P<ipv6>\[[a-fA-F0-9:]+\]) |               # IPv6 address
++    (?P<fqdn>[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*) # FQDN
++):)?(?P<port>\d+)$""",
++                re.X,
++            )
++            m = re.match(naiveip_re, addrport)
++            if m is None:
++                print(f"  Invalid format: {addrport}")
++                continue
++            
++            command.addr, _ipv4, _ipv6, _fqdn, command.port = m.groups()
++            if not command.addr:
++                command.addr = "127.0.0.1"  # default
++        
++        command._raw_ipv6 = False
++        command.use_ipv6 = False
++        
++        # Test the display logic (this is the line we modified)
++        display_addr = "[%s]" % command.addr if command._raw_ipv6 else "0.0.0.0" if command.addr == "0" else command.addr
++        
++        print(f"  Parsed addr: '{command.addr}', port: '{command.port}'")
++        print(f"  Display addr: '{display_addr}'")
++        print(f"  Expected: '{expected_addr}'")
++        print(f"  ✓ PASS" if display_addr == expected_addr else f"  ✗ FAIL")
++        print()
++
++if __name__ == "__main__":
++    test_address_display()
+diff --git a/django/core/management/commands/runserver.py b/django/core/management/commands/runserver.py
+index 3c39f57e4d..5cf2e5b216 100644
+--- a/django/core/management/commands/runserver.py
++++ b/django/core/management/commands/runserver.py
+@@ -147,7 +147,7 @@ class Command(BaseCommand):
+                 "version": self.get_version(),
+                 "settings": settings.SETTINGS_MODULE,
+                 "protocol": self.protocol,
+-                "addr": "[%s]" % self.addr if self._raw_ipv6 else self.addr,
++                "addr": "[%s]" % self.addr if self._raw_ipv6 else "0.0.0.0" if self.addr == "0" else self.addr,
+                 "port": self.port,
+                 "quit_command": quit_command,
+             }
+diff --git a/edge_case_test.py b/edge_case_test.py
+new file mode 100644
+index 0000000000..da0f3438cd
+--- /dev/null
++++ b/edge_case_test.py
+@@ -0,0 +1,97 @@
++#!/usr/bin/env python
++"""
++Test edge cases for the runserver address display fix.
++"""
++
++import re
++import sys
++import os
++
++# Add the django directory to the path
++sys.path.insert(0, '/django')
++
++# Set up minimal Django environment
++os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'test_settings')
++
++import django
++from django.conf import settings
++from django.core.management.commands.runserver import Command
++
++# Configure Django with minimal settings
++if not settings.configured:
++    settings.configure(
++        SECRET_KEY='test-key-for-testing-only',
++        DEBUG=True,
++        ALLOWED_HOSTS=['*'],
++        INSTALLED_APPS=[],
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        }
++    )
++
++django.setup()
++
++def test_edge_cases():
++    """Test edge cases for the address display logic."""
++    command = Command()
++    
++    # Edge cases: (input_addrport, expected_display_addr, description)
++    edge_cases = [
++        ("0:8080", "0.0.0.0", "Different port with 0 address"),
++        ("0:3000", "0.0.0.0", "Another port with 0 address"),
++        ("10.0.0.1:8000", "10.0.0.1", "Different IP address"),
++        ("192.168.1.1:8000", "192.168.1.1", "Another IP address"),
++        ("0.0:8000", "0.0", "Partial IP address starting with 0"),
++        ("01:8000", "01", "Address starting with 0 but not just 0"),
++        ("[::1]:8000", "[::1]", "IPv6 address"),
++        ("example.com:8000", "example.com", "FQDN address"),
++    ]
++    
++    for addrport, expected_addr, description in edge_cases:
++        print(f"Testing: {addrport} ({description})")
++        
++        # Simulate the address parsing logic from the handle method
++        if not addrport:
++            command.addr = ""
++            command.port = "8000"
++        else:
++            from django.utils.regex_helper import _lazy_re_compile
++            naiveip_re = _lazy_re_compile(
++                r"""^(?:
++(?P<addr>
++    (?P<ipv4>\d{1,3}(?:\.\d{1,3}){3}) |         # IPv4 address
++    (?P<ipv6>\[[a-fA-F0-9:]+\]) |               # IPv6 address
++    (?P<fqdn>[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*) # FQDN
++):)?(?P<port>\d+)$""",
++                re.X,
++            )
++            m = re.match(naiveip_re, addrport)
++            if m is None:
++                print(f"  Invalid format: {addrport}")
++                continue
++            
++            command.addr, _ipv4, _ipv6, _fqdn, command.port = m.groups()
++            if not command.addr:
++                command.addr = "127.0.0.1"  # default
++            
++            # Handle IPv6
++            if _ipv6:
++                command.addr = command.addr[1:-1]
++                command._raw_ipv6 = True
++            else:
++                command._raw_ipv6 = False
++        
++        # Test the display logic (this is the line we modified)
++        display_addr = "[%s]" % command.addr if command._raw_ipv6 else "0.0.0.0" if command.addr == "0" else command.addr
++        
++        print(f"  Parsed addr: '{command.addr}', port: '{command.port}'")
++        print(f"  Display addr: '{display_addr}'")
++        print(f"  Expected: '{expected_addr}'")
++        print(f"  ✓ PASS" if display_addr == expected_addr else f"  ✗ FAIL")
++        print()
++
++if __name__ == "__main__":
++    test_edge_cases()
+diff --git a/manage.py b/manage.py
+new file mode 100755
+index 0000000000..ea629f18d6
+--- /dev/null
++++ b/manage.py
+@@ -0,0 +1,16 @@
++#!/usr/bin/env python
++"""Minimal Django manage.py for testing runserver fix."""
++import os
++import sys
++
++if __name__ == "__main__":
++    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "test_settings")
++    try:
++        from django.core.management import execute_from_command_line
++    except ImportError as exc:
++        raise ImportError(
++            "Couldn't import Django. Are you sure it's installed and "
++            "available on your PYTHONPATH environment variable? Did you "
++            "forget to activate a virtual environment?"
++        ) from exc
++    execute_from_command_line(sys.argv)
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..7f7b899ab3
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,72 @@
++#!/usr/bin/env python
++"""
++Test script to verify the runserver address display fix.
++"""
++
++import sys
++import os
++import re
++from datetime import datetime
++
++# Add the django directory to the path
++sys.path.insert(0, '/django')
++
++# Mock the naiveip_re regex from the runserver command
++naiveip_re = re.compile(
++    r"""^(?:
++(?P<addr>
++    (?P<ipv4>\d{1,3}(?:\.\d{1,3}){3}) |         # IPv4 address
++    (?P<ipv6>\[[a-fA-F0-9:]+\]) |               # IPv6 address
++    (?P<fqdn>[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*) # FQDN
++):)?(?P<port>\d+)$""",
++    re.X,
++)
++
++def simulate_display_message(addrport, use_ipv6=False, raw_ipv6=False):
++    """Simulate the message display with the fix."""
++    print(f"Testing: {addrport}")
++    
++    # Parse the address:port like the real command does
++    if not addrport:
++        addr = ""
++        port = "8000"
++    else:
++        m = re.match(naiveip_re, addrport)
++        if m is None:
++            print(f"  Invalid format: {addrport}")
++            return
++        
++        addr, _ipv4, _ipv6, _fqdn, port = m.groups()
++        if not addr:
++            addr = "::1" if use_ipv6 else "127.0.0.1"
++            raw_ipv6 = use_ipv6
++    
++    # Apply the fix logic
++    display_addr = "[%s]" % addr if raw_ipv6 else "0.0.0.0" if addr == "0" else addr
++    
++    message = (
++        "Django version 5.0, using settings 'test_settings'\n"
++        "Starting development server at http://%(addr)s:%(port)s/\n"
++        "Quit the server with CONTROL-C."
++    ) % {
++        "addr": display_addr,
++        "port": port,
++    }
++    
++    print(f"  Display message:")
++    for line in message.split('\n'):
++        print(f"    {line}")
++    print()
++
++if __name__ == "__main__":
++    test_cases = [
++        ("0:8000", False, False),
++        ("0.0.0.0:8000", False, False),
++        ("127.0.0.1:8000", False, False),
++        ("localhost:8000", False, False),
++        ("8000", False, False),
++        ("[::1]:8000", True, True),
++    ]
++    
++    for addrport, use_ipv6, raw_ipv6 in test_cases:
++        simulate_display_message(addrport, use_ipv6, raw_ipv6)
+diff --git a/test_runserver_issue.py b/test_runserver_issue.py
+new file mode 100644
+index 0000000000..6d3d96bda7
+--- /dev/null
++++ b/test_runserver_issue.py
+@@ -0,0 +1,64 @@
++#!/usr/bin/env python
++"""
++Script to reproduce the runserver address display issue.
++This simulates the behavior without actually starting a server.
++"""
++
++import sys
++import os
++import re
++
++# Add the django directory to the path
++sys.path.insert(0, '/django')
++
++# Mock the naiveip_re regex from the runserver command
++naiveip_re = re.compile(
++    r"""^(?:
++(?P<addr>
++    (?P<ipv4>\d{1,3}(?:\.\d{1,3}){3}) |         # IPv4 address
++    (?P<ipv6>\[[a-fA-F0-9:]+\]) |               # IPv6 address
++    (?P<fqdn>[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*) # FQDN
++):)?(?P<port>\d+)$""",
++    re.X,
++)
++
++def test_address_parsing(addrport):
++    """Test how different address:port combinations are parsed."""
++    print(f"Testing: {addrport}")
++    m = re.match(naiveip_re, addrport)
++    if m is None:
++        print(f"  Invalid format")
++        return
++    
++    addr, _ipv4, _ipv6, _fqdn, port = m.groups()
++    print(f"  Parsed addr: '{addr}', port: '{port}'")
++    print(f"  IPv4: {_ipv4}, IPv6: {_ipv6}, FQDN: {_fqdn}")
++    
++    # This is what would be displayed currently
++    if addr:
++        display_addr = addr
++    else:
++        display_addr = "127.0.0.1"  # default
++    
++    print(f"  Current display: http://{display_addr}:{port}/")
++    
++    # What it should display according to the issue
++    if addr == "0":
++        correct_display_addr = "0.0.0.0"
++    else:
++        correct_display_addr = display_addr
++    
++    print(f"  Should display: http://{correct_display_addr}:{port}/")
++    print()
++
++if __name__ == "__main__":
++    test_cases = [
++        "0:8000",
++        "0.0.0.0:8000",
++        "127.0.0.1:8000",
++        "localhost:8000",
++        "8000"
++    ]
++    
++    for case in test_cases:
++        test_address_parsing(case)
+diff --git a/test_settings.py b/test_settings.py
+new file mode 100644
+index 0000000000..3def9ad428
+--- /dev/null
++++ b/test_settings.py
+@@ -0,0 +1,11 @@
++# Minimal Django settings for testing
++SECRET_KEY = 'test-key-for-testing-only'
++DEBUG = True
++ALLOWED_HOSTS = ['*']
++INSTALLED_APPS = []
++DATABASES = {
++    'default': {
++        'ENGINE': 'django.db.backends.sqlite3',
++        'NAME': ':memory:',
++    }
++}

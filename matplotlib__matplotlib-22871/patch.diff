@@ -1,0 +1,218 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..e1c78e0e90
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,67 @@
++import matplotlib.pyplot as plt
++import matplotlib.dates as mdates
++from datetime import datetime, timedelta
++import numpy as np
++
++def test_case(name, start_date, days_range):
++    """Test a specific date range with ConciseDateFormatter"""
++    time_array = [start_date + timedelta(days=x) for x in range(days_range)]
++    data = [x for x in range(len(time_array))]
++    
++    fig, ax = plt.subplots(figsize=(10, 3))
++    ax.plot(time_array, data)
++    
++    locator = mdates.AutoDateLocator()
++    formatter = mdates.ConciseDateFormatter(locator)
++    
++    ax.xaxis.set_major_locator(locator)
++    ax.xaxis.set_major_formatter(formatter)
++    ax.set_title(name)
++    ax.grid(True)
++    
++    # Get the formatted values
++    values = locator()
++    labels = formatter.format_ticks(values)
++    offset = formatter.get_offset()
++    
++    print(f"\n{name}")
++    print(f"Date range: {time_array[0].strftime('%Y-%m-%d')} to {time_array[-1].strftime('%Y-%m-%d')}")
++    print(f"Number of ticks: {len(values)}")
++    print(f"Sample labels: {labels[:3]}...")
++    print(f"Offset: '{offset}'")
++    
++    plt.close(fig)
++    return offset
++
++# Test cases
++print("=== Testing ConciseDateFormatter fix ===")
++
++# Test 1: Original issue - < 1 year, no January
++test_case("Original Issue: < 1 year, no January", 
++          datetime(2021, 2, 14), 200)
++
++# Test 2: < 1 year with January
++test_case("< 1 year with January", 
++          datetime(2020, 12, 14), 200)
++
++# Test 3: Exactly 1 year
++test_case("Exactly 1 year", 
++          datetime(2021, 1, 1), 366)
++
++# Test 4: > 1 year
++test_case("> 1 year", 
++          datetime(2020, 2, 14), 400)
++
++# Test 5: Single month
++test_case("Single month", 
++          datetime(2021, 6, 1), 30)
++
++# Test 6: Few days
++test_case("Few days", 
++          datetime(2021, 6, 1), 5)
++
++# Test 7: Multiple years (should not show offset for year level)
++test_case("Multiple years", 
++          datetime(2019, 1, 1), 1000)
++
++print("\n=== Test completed ===")
+diff --git a/debug_issue.py b/debug_issue.py
+new file mode 100644
+index 0000000000..778454594c
+--- /dev/null
++++ b/debug_issue.py
+@@ -0,0 +1,47 @@
++import matplotlib.pyplot as plt
++import matplotlib.dates as mdates
++from datetime import datetime, timedelta
++import numpy as np
++
++# Test case 1: Original issue - < 1 year, no January
++initial1 = datetime(2021,2,14,0,0,0)
++time_array1 = [initial1 + timedelta(days=x) for x in range(1,200)]
++
++# Test case 2: Same period but including January
++initial2 = datetime(2020,12,14,0,0,0)
++time_array2 = [initial2 + timedelta(days=x) for x in range(1,200)]
++
++# Test case 3: More than 1 year
++initial3 = datetime(2020,2,14,0,0,0)
++time_array3 = [initial3 + timedelta(days=x) for x in range(1,400)]
++
++def test_formatter(time_array, title):
++    fig,ax = plt.subplots()
++    data = [-x**2/20000 for x in range(1,len(time_array)+1)]
++    ax.plot(time_array,data) 
++    
++    locator = mdates.AutoDateLocator()
++    formatter = mdates.ConciseDateFormatter(locator)
++    
++    ax.grid(True)
++    ax.set_ylabel("Temperature ($\degree$C)")
++    ax.xaxis.set_major_locator(locator)   
++    ax.xaxis.set_major_formatter(formatter)
++    ax.set_title(title)
++    
++    # Force formatting to see what level is detected
++    values = locator()
++    labels = formatter.format_ticks(values)
++    offset = formatter.get_offset()
++    
++    print(f"\n{title}")
++    print(f"Date range: {time_array[0]} to {time_array[-1]}")
++    print(f"Tick values: {len(values)} ticks")
++    print(f"Sample labels: {labels[:3]}...")
++    print(f"Offset: '{offset}'")
++    
++    plt.close(fig)
++
++test_formatter(time_array1, "Test 1: < 1 year, no January (original issue)")
++test_formatter(time_array2, "Test 2: < 1 year, includes January")
++test_formatter(time_array3, "Test 3: > 1 year")
+diff --git a/final_test.py b/final_test.py
+new file mode 100644
+index 0000000000..7de2f8fa05
+--- /dev/null
++++ b/final_test.py
+@@ -0,0 +1,33 @@
++import matplotlib.pyplot as plt
++import matplotlib.dates as mdates
++from datetime import datetime, timedelta
++
++#create time array
++initial = datetime(2021,2,14,0,0,0)
++time_array = [initial + timedelta(days=x) for x in range(1,200)]
++
++#create data array
++data = [-x**2/20000 for x in range(1,200)]
++
++
++#plot data
++fig,ax = plt.subplots()
++ax.plot(time_array,data) 
++        
++locator = mdates.AutoDateLocator()
++formatter = mdates.ConciseDateFormatter(locator)
++
++ax.grid(True)
++ax.set_ylabel("Temperature ($\degree$C)")
++ax.xaxis.set_major_locator(locator)   
++ax.xaxis.set_major_formatter(formatter)
++fig.autofmt_xdate() #automatically makes the x-labels rotate
++
++# Check the offset
++values = locator()
++labels = formatter.format_ticks(values)
++offset = formatter.get_offset()
++
++print(f"Offset: '{offset}'")
++print("SUCCESS: Year now appears in offset!" if offset else "FAILED: Year still missing from offset")
++plt.savefig('final_test_output.png')
+diff --git a/final_test_output.png b/final_test_output.png
+new file mode 100644
+index 0000000000..b2ad59595f
+Binary files /dev/null and b/final_test_output.png differ
+diff --git a/lib/matplotlib/dates.py b/lib/matplotlib/dates.py
+index 4d8ddf3ee5..9d10e8eed1 100644
+--- a/lib/matplotlib/dates.py
++++ b/lib/matplotlib/dates.py
+@@ -797,7 +797,7 @@ class ConciseDateFormatter(ticker.Formatter):
+         # 3: hours, 4: minutes, 5: seconds, 6: microseconds
+         for level in range(5, -1, -1):
+             if len(np.unique(tickdate[:, level])) > 1:
+-                if level < 2:
++                if level < 1:
+                     show_offset = False
+                 break
+             elif level == 0:
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..07634d2d38
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,26 @@
++import matplotlib.pyplot as plt
++import matplotlib.dates as mdates
++from datetime import datetime, timedelta
++
++#create time array
++initial = datetime(2021,2,14,0,0,0)
++time_array = [initial + timedelta(days=x) for x in range(1,200)]
++
++#create data array
++data = [-x**2/20000 for x in range(1,200)]
++
++
++#plot data
++fig,ax = plt.subplots()
++ax.plot(time_array,data) 
++        
++locator = mdates.AutoDateLocator()
++formatter = mdates.ConciseDateFormatter(locator)
++
++ax.grid(True)
++ax.set_ylabel("Temperature ($\degree$C)")
++ax.xaxis.set_major_locator(locator)   
++ax.xaxis.set_major_formatter(formatter)
++fig.autofmt_xdate() #automatically makes the x-labels rotate
++plt.savefig('test_output.png')
++print("Plot saved to test_output.png")
+diff --git a/test_output.png b/test_output.png
+new file mode 100644
+index 0000000000..b2ad59595f
+Binary files /dev/null and b/test_output.png differ

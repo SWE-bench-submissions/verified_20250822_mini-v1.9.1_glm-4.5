@@ -1,0 +1,181 @@
+diff --git a/django/template/engine.py b/django/template/engine.py
+index dfaa67ba12..ff9ce58d59 100644
+--- a/django/template/engine.py
++++ b/django/template/engine.py
+@@ -160,7 +160,7 @@ class Engine:
+         if isinstance(context, Context):
+             return t.render(context)
+         else:
+-            return t.render(Context(context))
++            return t.render(Context(context, autoescape=self.autoescape))
+ 
+     def select_template(self, template_name_list):
+         """
+diff --git a/test_autoescape_issue.py b/test_autoescape_issue.py
+new file mode 100644
+index 0000000000..fdbf87d096
+--- /dev/null
++++ b/test_autoescape_issue.py
+@@ -0,0 +1,64 @@
++#!/usr/bin/env python
++"""
++Test script to reproduce the autoescape issue in Engine.render_to_string()
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        SECRET_KEY='test-secret-key',
++        INSTALLED_APPS=[],
++        USE_TZ=True,
++        TEMPLATES=[{
++            'BACKEND': 'django.template.backends.django.DjangoTemplates',
++            'DIRS': ['/tmp/templates'],
++            'APP_DIRS': False,
++        }]
++    )
++
++django.setup()
++
++from django.template import Engine
++import tempfile
++import os
++
++def test_autoescape_issue():
++    """Test that Engine.render_to_string() honors the autoescape attribute"""
++    
++    # Create a temporary template file
++    template_content = "{{ html_content }}"
++    template_dir = "/tmp/templates"
++    os.makedirs(template_dir, exist_ok=True)
++    
++    with open(f"{template_dir}/test_template.html", "w") as f:
++        f.write(template_content)
++    
++    # Test with autoescape=True (default)
++    engine_with_escape = Engine(autoescape=True, dirs=[template_dir])
++    result_with_escape = engine_with_escape.render_to_string("test_template.html", {
++        'html_content': '<script>alert("test")</script>'
++    })
++    print(f"Engine with autoescape=True: {repr(result_with_escape)}")
++    
++    # Test with autoescape=False
++    engine_without_escape = Engine(autoescape=False, dirs=[template_dir])
++    result_without_escape = engine_without_escape.render_to_string("test_template.html", {
++        'html_content': '<script>alert("test")</script>'
++    })
++    print(f"Engine with autoescape=False: {repr(result_without_escape)}")
++    
++    # Check if the issue exists
++    if result_with_escape == result_without_escape:
++        print("BUG CONFIRMED: Both engines produce the same output regardless of autoescape setting")
++        return False
++    else:
++        print("FIX VERIFIED: Engines produce different output based on autoescape setting")
++        return True
++
++if __name__ == "__main__":
++    test_autoescape_issue()
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 0000000000..dc18dbba4c
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,92 @@
++#!/usr/bin/env python
++"""
++Comprehensive test script to verify the autoescape fix works correctly
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        SECRET_KEY='test-secret-key',
++        INSTALLED_APPS=[],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.template import Engine, Context
++import tempfile
++
++def test_comprehensive():
++    """Comprehensive test of the autoescape fix"""
++    
++    # Create a temporary template file
++    template_content = "{{ html_content }} - {{ safe_content|safe }}"
++    template_dir = "/tmp/templates"
++    os.makedirs(template_dir, exist_ok=True)
++    
++    with open(f"{template_dir}/test_template.html", "w") as f:
++        f.write(template_content)
++    
++    print("=== Testing Engine.render_to_string() with different autoescape settings ===")
++    
++    # Test with autoescape=True (default)
++    engine_with_escape = Engine(autoescape=True, dirs=[template_dir])
++    result_with_escape = engine_with_escape.render_to_string("test_template.html", {
++        'html_content': '<script>alert("test")</script>',
++        'safe_content': '<b>bold</b>'
++    })
++    print(f"Engine with autoescape=True: {repr(result_with_escape)}")
++    
++    # Test with autoescape=False
++    engine_without_escape = Engine(autoescape=False, dirs=[template_dir])
++    result_without_escape = engine_without_escape.render_to_string("test_template.html", {
++        'html_content': '<script>alert("test")</script>',
++        'safe_content': '<b>bold</b>'
++    })
++    print(f"Engine with autoescape=False: {repr(result_without_escape)}")
++    
++    # Test that the results are different (autoescape working)
++    if result_with_escape == result_without_escape:
++        print("FAIL: Both engines produce the same output")
++        return False
++    else:
++        print("PASS: Engines produce different output based on autoescape setting")
++    
++    print("\n=== Testing with Context object (should not be modified) ===")
++    
++    # Test with existing Context object (should not be modified)
++    context_obj = Context({
++        'html_content': '<script>alert("test")</script>',
++        'safe_content': '<b>bold</b>'
++    }, autoescape=False)  # Context has its own autoescape setting
++    
++    result_with_context_obj = engine_with_escape.render_to_string("test_template.html", context_obj)
++    print(f"Engine with autoescape=True + Context(autoescape=False): {repr(result_with_context_obj)}")
++    
++    # The Context object should maintain its own autoescape setting
++    if '&lt;script&gt;' in result_with_context_obj:
++        print("FAIL: Context object's autoescape setting was overridden")
++        return False
++    else:
++        print("PASS: Context object maintains its own autoescape setting")
++    
++    print("\n=== Testing edge cases ===")
++    
++    # Test with None context
++    result_none_context = engine_with_escape.render_to_string("test_template.html", None)
++    print(f"Engine with None context: {repr(result_none_context)}")
++    
++    # Test with empty dict context
++    result_empty_context = engine_with_escape.render_to_string("test_template.html", {})
++    print(f"Engine with empty context: {repr(result_empty_context)}")
++    
++    print("\nAll tests passed!")
++    return True
++
++if __name__ == "__main__":
++    test_comprehensive()

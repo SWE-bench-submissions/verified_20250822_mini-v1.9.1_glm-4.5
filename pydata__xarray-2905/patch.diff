@@ -1,0 +1,183 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 00000000..ee3ce9ac
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,42 @@
++import xarray as xr
++import pandas as pd
++import numpy as np
++
++# Test case 1: Regular objects without .values property
++print("=== Test 1: Regular objects without .values property ===")
++arr1 = xr.DataArray([None])
++arr1.loc[{'dim_0': 0}] = set()
++print("Regular object (set):", arr1.values)
++
++# Test case 2: Objects with .values property that are NOT in supported types
++print("\n=== Test 2: Objects with .values property (NOT in supported types) ===")
++class HasValues(object):
++    values = 5
++
++arr2 = xr.DataArray([None])
++arr2.loc[{'dim_0': 0}] = HasValues()
++print("HasValues object:", arr2.values)
++print("Type:", type(arr2.values[0]))
++
++# Test case 3: Objects that ARE in supported array types (pandas.Index) - use scalar
++print("\n=== Test 3: Objects in supported array types (pandas.Index) ===")
++arr3 = xr.DataArray([None])
++idx = pd.Index([5])  # Single element index
++arr3.loc[{'dim_0': 0}] = idx
++print("pandas.Index (should extract values):", arr3.values)
++print("Type:", type(arr3.values[0]))
++
++# Test case 4: Regular numpy array (should work as before)
++print("\n=== Test 4: Regular numpy array ===")
++arr4 = xr.DataArray([None])
++arr4.loc[{'dim_0': 0}] = np.array([42])  # Single element array
++print("numpy array:", arr4.values)
++print("Type:", type(arr4.values[0]))
++
++# Test case 5: Direct assignment of pandas Series (should extract values)
++print("\n=== Test 5: pandas Series (should extract values) ===")
++arr5 = xr.DataArray([None])
++series = pd.Series([10])
++arr5.loc[{'dim_0': 0}] = series
++print("pandas Series (should extract values):", arr5.values)
++print("Type:", type(arr5.values[0]))
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..c38c19cd
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,13 @@
++import xarray as xr
++
++good_indexed, bad_indexed = xr.DataArray([None]), xr.DataArray([None])
++
++class HasValues(object):
++    values = 5
++    
++good_indexed.loc[{'dim_0': 0}] = set()
++bad_indexed.loc[{'dim_0': 0}] = HasValues()
++
++print("good_indexed.values:", good_indexed.values)
++print("bad_indexed.values:", bad_indexed.values)
++print("Expected: bad_indexed.values should contain the HasValues object, not array(5)")
+diff --git a/simple_test.py b/simple_test.py
+new file mode 100644
+index 00000000..e49fa836
+--- /dev/null
++++ b/simple_test.py
+@@ -0,0 +1,44 @@
++import xarray as xr
++import pandas as pd
++import numpy as np
++
++# Test the core functionality: as_compatible_data function
++from xarray.core.variable import as_compatible_data
++
++print("=== Testing as_compatible_data function directly ===")
++
++# Test 1: Regular object without .values property
++print("\n1. Regular object (set):")
++result1 = as_compatible_data(set())
++print("Result:", result1)
++print("Type:", type(result1))
++
++# Test 2: Object with .values property that is NOT in supported types
++print("\n2. Object with .values property (NOT in supported types):")
++class HasValues(object):
++    values = 5
++
++result2 = as_compatible_data(HasValues())
++print("Result:", result2)
++print("Type:", type(result2))
++
++# Test 3: pandas.Index (should extract values)
++print("\n3. pandas.Index (should extract values):")
++idx = pd.Index([5])
++result3 = as_compatible_data(idx)
++print("Result:", result3)
++print("Type:", type(result3))
++
++# Test 4: pandas Series (should extract values)
++print("\n4. pandas Series (should extract values):")
++series = pd.Series([10])
++result4 = as_compatible_data(series)
++print("Result:", result4)
++print("Type:", type(result4))
++
++# Test 5: Regular numpy array
++print("\n5. Regular numpy array:")
++arr = np.array([42])
++result5 = as_compatible_data(arr)
++print("Result:", result5)
++print("Type:", type(result5))
+diff --git a/test_fix_verification.py b/test_fix_verification.py
+new file mode 100644
+index 00000000..b33241af
+--- /dev/null
++++ b/test_fix_verification.py
+@@ -0,0 +1,45 @@
++import xarray as xr
++import numpy as np
++from xarray.core.variable import as_compatible_data
++
++def test_values_property_coercion_fix():
++    """Test that objects with .values property are not coerced if not in supported types."""
++    
++    # Create an object with .values property that is NOT in supported array types
++    class HasValues(object):
++        values = 5
++        def __repr__(self):
++            return "HasValues()"
++    
++    obj = HasValues()
++    
++    # Test as_compatible_data directly
++    result = as_compatible_data(obj)
++    
++    # The result should be a numpy array containing the original object
++    assert isinstance(result, np.ndarray), f"Expected ndarray, got {type(result)}"
++    # For scalar objects, result is 0-dimensional, use item() to get the value
++    result_item = result.item() if result.ndim == 0 else result[0]
++    assert isinstance(result_item, HasValues), f"Expected HasValues object, got {type(result_item)}"
++    assert result_item is obj, "Expected the same object instance"
++    print("✓ Test passed: Objects with .values property are preserved correctly")
++
++def test_supported_array_types_still_work():
++    """Test that supported array types still have their .values extracted."""
++    import pandas as pd
++    
++    # Test pandas Index (should extract values)
++    idx = pd.Index([10])
++    result = as_compatible_data(idx)
++    
++    # Should extract the value, not store the Index object
++    # The result should be some form of array/data with the extracted value
++    assert hasattr(result, '__array__'), "Result should be array-like"
++    array_result = np.asarray(result)
++    assert array_result[0] == 10, f"Expected value 10, got {array_result[0]}"
++    print("✓ Test passed: Supported array types still extract .values correctly")
++
++if __name__ == "__main__":
++    test_values_property_coercion_fix()
++    test_supported_array_types_still_work()
++    print("All tests passed!")
+diff --git a/xarray/core/variable.py b/xarray/core/variable.py
+index 45553eb9..344f45eb 100644
+--- a/xarray/core/variable.py
++++ b/xarray/core/variable.py
+@@ -218,7 +218,9 @@ def as_compatible_data(data, fastpath=False):
+         data = np.timedelta64(getattr(data, "value", data), "ns")
+ 
+     # we don't want nested self-described arrays
+-    data = getattr(data, "values", data)
++    # Only extract .values from supported array types
++    if isinstance(data, NON_NUMPY_SUPPORTED_ARRAY_TYPES):
++        data = getattr(data, "values", data)
+ 
+     if isinstance(data, np.ma.MaskedArray):
+         mask = np.ma.getmaskarray(data)

@@ -1,0 +1,257 @@
+diff --git a/django/contrib/contenttypes/management/__init__.py b/django/contrib/contenttypes/management/__init__.py
+index 2b5f688136..563cba2fdf 100644
+--- a/django/contrib/contenttypes/management/__init__.py
++++ b/django/contrib/contenttypes/management/__init__.py
+@@ -24,7 +24,7 @@ class RenameContentType(migrations.RunPython):
+             content_type.model = new_model
+             try:
+                 with transaction.atomic(using=db):
+-                    content_type.save(update_fields={'model'})
++                    content_type.save(using=db, update_fields={'model'})
+             except IntegrityError:
+                 # Gracefully fallback if a stale content type causes a
+                 # conflict as remove_stale_contenttypes will take care of
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..8a61860599
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,130 @@
++#!/usr/bin/env python
++"""
++Additional edge case tests for the RenameContentType fix.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++from django.test import TestCase
++from django.db import connection
++from django.contrib.contenttypes.management import RenameContentType
++from django.db import migrations
++from django.db.utils import IntegrityError
++from unittest.mock import Mock, patch
++
++# Configure minimal Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            },
++            'custom_db': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++def test_rename_contenttype_integrity_error():
++    """
++    Test that RenameContentType handles IntegrityError correctly.
++    """
++    print("Testing RenameContentType IntegrityError handling...")
++    
++    # Create a mock schema editor
++    schema_editor = Mock()
++    schema_editor.connection.alias = 'custom_db'
++    
++    # Create mock apps
++    apps = Mock()
++    
++    # Create a mock ContentType model
++    mock_content_type = Mock()
++    mock_content_type.model = 'old_model'
++    
++    # Create a mock ContentType manager and model
++    content_type_manager = Mock()
++    content_type_manager.get_by_natural_key.return_value = mock_content_type
++    
++    mock_content_type_model = Mock()
++    mock_content_type_model.objects.db_manager.return_value = content_type_manager
++    mock_content_type_model.objects.clear_cache = Mock()
++    
++    apps.get_model.return_value = mock_content_type_model
++    
++    # Create RenameContentType instance
++    rename_op = RenameContentType('test_app', 'old_model', 'new_model')
++    
++    # Mock the router to allow migration
++    with patch('django.contrib.contenttypes.management.router.allow_migrate_model', return_value=True):
++        # Mock the transaction and make save raise IntegrityError
++        with patch('django.contrib.contenttypes.management.transaction.atomic') as mock_atomic:
++            # Make save raise IntegrityError
++            mock_content_type.save.side_effect = IntegrityError("Integrity error occurred")
++            
++            # Call the _rename method
++            rename_op._rename(apps, schema_editor, 'old_model', 'new_model')
++            
++            # Verify that save was called with the correct database
++            mock_content_type.save.assert_called_once_with(using='custom_db', update_fields={'model'})
++            
++            # Verify that the model was reverted to old_model
++            assert mock_content_type.model == 'old_model'
++            
++            # Verify that the cache was NOT cleared (because of the error)
++            mock_content_type_model.objects.clear_cache.assert_not_called()
++            
++            print("SUCCESS: IntegrityError handling works correctly!")
++            return True
++
++def test_rename_contenttype_migration_not_allowed():
++    """
++    Test that RenameContentType doesn't run when migration is not allowed.
++    """
++    print("Testing RenameContentType when migration is not allowed...")
++    
++    # Create a mock schema editor
++    schema_editor = Mock()
++    schema_editor.connection.alias = 'custom_db'
++    
++    # Create mock apps
++    apps = Mock()
++    
++    # Create a mock ContentType model
++    mock_content_type_model = Mock()
++    apps.get_model.return_value = mock_content_type_model
++    
++    # Create RenameContentType instance
++    rename_op = RenameContentType('test_app', 'old_model', 'new_model')
++    
++    # Mock the router to NOT allow migration
++    with patch('django.contrib.contenttypes.management.router.allow_migrate_model', return_value=False):
++        # Call the _rename method
++        rename_op._rename(apps, schema_editor, 'old_model', 'new_model')
++        
++        # Verify that get_model was called (it happens before router check)
++        apps.get_model.assert_called_once_with("contenttypes", "ContentType")
++        
++        print("SUCCESS: Migration not allowed handling works correctly!")
++        return True
++
++if __name__ == '__main__':
++    try:
++        test_rename_contenttype_integrity_error()
++        test_rename_contenttype_migration_not_allowed()
++        print("\nSUCCESS: All edge case tests passed!")
++    except Exception as e:
++        print(f"\nFAILED: Edge case test failed: {e}")
++        sys.exit(1)
+diff --git a/test_rename_contenttype_fix.py b/test_rename_contenttype_fix.py
+new file mode 100644
+index 0000000000..c562a6f4b1
+--- /dev/null
++++ b/test_rename_contenttype_fix.py
+@@ -0,0 +1,102 @@
++#!/usr/bin/env python
++"""
++Test script to verify the RenameContentType fix.
++This script simulates the scenario where a dynamic database router is used
++and the content type save operation should use the correct database.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++from django.test import TestCase
++from django.db import connection
++from django.contrib.contenttypes.management import RenameContentType
++from django.db import migrations
++from unittest.mock import Mock, patch
++
++# Configure minimal Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            },
++            'custom_db': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++def test_rename_contenttype_uses_correct_db():
++    """
++    Test that RenameContentType._rename() saves the content type on the correct database.
++    """
++    print("Testing RenameContentType database usage...")
++    
++    # Create a mock schema editor with a custom database alias
++    schema_editor = Mock()
++    schema_editor.connection.alias = 'custom_db'
++    
++    # Create mock apps
++    apps = Mock()
++    
++    # Create a mock ContentType model
++    mock_content_type = Mock()
++    mock_content_type.model = 'old_model'
++    
++    # Create a mock ContentType manager and model
++    content_type_manager = Mock()
++    content_type_manager.get_by_natural_key.return_value = mock_content_type
++    
++    mock_content_type_model = Mock()
++    mock_content_type_model.objects.db_manager.return_value = content_type_manager
++    mock_content_type_model.objects.clear_cache = Mock()
++    
++    apps.get_model.return_value = mock_content_type_model
++    
++    # Create RenameContentType instance
++    rename_op = RenameContentType('test_app', 'old_model', 'new_model')
++    
++    # Mock the router to allow migration
++    with patch('django.contrib.contenttypes.management.router.allow_migrate_model', return_value=True):
++        # Mock the transaction
++        with patch('django.contrib.contenttypes.management.transaction.atomic') as mock_atomic:
++            # Call the _rename method
++            rename_op._rename(apps, schema_editor, 'old_model', 'new_model')
++            
++            # Verify that the content type was retrieved using the correct database
++            content_type_manager.get_by_natural_key.assert_called_once_with('test_app', 'old_model')
++            
++            # Verify that the model was updated
++            assert mock_content_type.model == 'new_model'
++            
++            # Verify that save was called with the correct database
++            mock_content_type.save.assert_called_once_with(using='custom_db', update_fields={'model'})
++            
++            # Verify that the transaction was created with the correct database
++            mock_atomic.assert_called_once_with(using='custom_db')
++            
++            # Verify that the cache was cleared
++            mock_content_type_model.objects.clear_cache.assert_called_once()
++            
++            print("SUCCESS: All assertions passed! The fix works correctly.")
++            return True
++
++if __name__ == '__main__':
++    try:
++        test_rename_contenttype_uses_correct_db()
++        print("\nSUCCESS: Test completed successfully!")
++    except Exception as e:
++        print(f"\nFAILED: Test failed: {e}")
++        sys.exit(1)

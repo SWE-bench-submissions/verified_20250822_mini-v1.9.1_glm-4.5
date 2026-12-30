@@ -1,0 +1,318 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..e91fcab3
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,16 @@
++import xarray as xr
++
++# Create a simple script to reproduce the issue
++url = "https://ncsa.osn.xsede.org/Pangeo/pangeo-forge/swot_adac/FESOM/surf/fma.zarr"
++print("Opening dataset...")
++ds = xr.open_dataset(url, engine='zarr')
++print("Dataset opened successfully")
++
++print("Accessing chunks attribute...")
++try:
++    chunks = ds.chunks
++    print(f"Chunks: {chunks}")
++except Exception as e:
++    print(f"Error accessing chunks: {e}")
++
++print("Done")
+diff --git a/test_chunked_fix.py b/test_chunked_fix.py
+new file mode 100644
+index 00000000..343085c9
+--- /dev/null
++++ b/test_chunked_fix.py
+@@ -0,0 +1,54 @@
++import xarray as xr
++import numpy as np
++import tempfile
++import os
++
++# Create a test with chunked zarr dataset
++print("Creating chunked test zarr dataset...")
++
++# Create a larger dataset that will be chunked
++data = np.random.rand(100, 200)
++dims = ('x', 'y')
++coords = {'x': np.arange(100), 'y': np.arange(200)}
++# First create with dask chunks
++ds = xr.Dataset({'temperature': (dims, data, {'units': 'degrees'})}, coords=coords)
++ds_chunked = ds.chunk({'x': 10, 'y': 20})
++
++# Save it as zarr
++with tempfile.TemporaryDirectory() as tmpdir:
++    zarr_path = os.path.join(tmpdir, 'test_chunked.zarr')
++    ds_chunked.to_zarr(zarr_path)
++    
++    print(f"Chunked dataset saved to zarr at {zarr_path}")
++    
++    # Now open it and test accessing chunks
++    print("Opening chunked zarr dataset...")
++    ds_zarr = xr.open_dataset(zarr_path, engine='zarr')
++    
++    print("Dataset opened successfully")
++    print(f"Dataset variables: {list(ds_zarr.variables.keys())}")
++    
++    # Test accessing chunks - this should be fast now
++    print("Accessing chunks attribute...")
++    try:
++        chunks = ds_zarr.chunks
++        print(f"Chunks: {chunks}")
++        print("SUCCESS: Chunks accessed without loading entire array!")
++    except Exception as e:
++        print(f"Error accessing chunks: {e}")
++    
++    # Also test individual variable chunksizes
++    print("Testing individual variable chunksizes...")
++    try:
++        var_chunks = ds_zarr.temperature.chunksizes
++        print(f"Variable chunksizes: {var_chunks}")
++        print("SUCCESS: Variable chunksizes accessed without loading entire array!")
++    except Exception as e:
++        print(f"Error accessing variable chunksizes: {e}")
++    
++    # Test that the data is still lazy-loaded
++    print("Testing that data is still lazy-loaded...")
++    print(f"Temperature data type: {type(ds_zarr.temperature.data)}")
++    print(f"Is data loaded? {hasattr(ds_zarr.temperature, '_in_memory') and ds_zarr.temperature._in_memory}")
++
++print("Test completed")
+diff --git a/test_dask_arrays.py b/test_dask_arrays.py
+new file mode 100644
+index 00000000..08dd3fad
+--- /dev/null
++++ b/test_dask_arrays.py
+@@ -0,0 +1,29 @@
++import xarray as xr
++import numpy as np
++
++print("Testing that our fix doesn't break regular dask arrays...")
++
++# Create a regular dask-backed dataset
++data = np.random.rand(100, 200)
++dims = ('x', 'y')
++coords = {'x': np.arange(100), 'y': np.arange(200)}
++ds = xr.Dataset({'temperature': (dims, data, {'units': 'degrees'})}, coords=coords)
++ds_chunked = ds.chunk({'x': 10, 'y': 20})
++
++print("Testing chunks on dask-backed dataset...")
++try:
++    chunks = ds_chunked.chunks
++    print(f"Dask chunks: {chunks}")
++    print("SUCCESS: Dask chunks work correctly!")
++except Exception as e:
++    print(f"Error with dask chunks: {e}")
++
++print("Testing variable chunksizes on dask-backed dataset...")
++try:
++    var_chunks = ds_chunked.temperature.chunksizes
++    print(f"Dask variable chunksizes: {var_chunks}")
++    print("SUCCESS: Dask variable chunksizes work correctly!")
++except Exception as e:
++    print(f"Error with dask variable chunksizes: {e}")
++
++print("Test completed")
+diff --git a/test_dask_zarr_fix.py b/test_dask_zarr_fix.py
+new file mode 100644
+index 00000000..f05f4154
+--- /dev/null
++++ b/test_dask_zarr_fix.py
+@@ -0,0 +1,54 @@
++import xarray as xr
++import numpy as np
++import tempfile
++import os
++
++# Create a test with dask-backed zarr dataset
++print("Creating dask-backed zarr dataset...")
++
++# Create a larger dataset that will be chunked
++data = np.random.rand(100, 200)
++dims = ('x', 'y')
++coords = {'x': np.arange(100), 'y': np.arange(200)}
++# First create with dask chunks
++ds = xr.Dataset({'temperature': (dims, data, {'units': 'degrees'})}, coords=coords)
++ds_chunked = ds.chunk({'x': 10, 'y': 20})
++
++# Save it as zarr
++with tempfile.TemporaryDirectory() as tmpdir:
++    zarr_path = os.path.join(tmpdir, 'test_dask.zarr')
++    ds_chunked.to_zarr(zarr_path)
++    
++    print(f"Dask-backed dataset saved to zarr at {zarr_path}")
++    
++    # Now open it with dask engine and test accessing chunks
++    print("Opening zarr dataset with dask engine...")
++    ds_zarr = xr.open_dataset(zarr_path, engine='zarr', chunks={})
++    
++    print("Dataset opened successfully")
++    print(f"Dataset variables: {list(ds_zarr.variables.keys())}")
++    
++    # Test accessing chunks - this should be fast now
++    print("Accessing chunks attribute...")
++    try:
++        chunks = ds_zarr.chunks
++        print(f"Chunks: {chunks}")
++        print("SUCCESS: Chunks accessed without loading entire array!")
++    except Exception as e:
++        print(f"Error accessing chunks: {e}")
++    
++    # Also test individual variable chunksizes
++    print("Testing individual variable chunksizes...")
++    try:
++        var_chunks = ds_zarr.temperature.chunksizes
++        print(f"Variable chunksizes: {var_chunks}")
++        print("SUCCESS: Variable chunksizes accessed without loading entire array!")
++    except Exception as e:
++        print(f"Error accessing variable chunksizes: {e}")
++    
++    # Test that the data is still lazy-loaded
++    print("Testing that data is still lazy-loaded...")
++    print(f"Temperature data type: {type(ds_zarr.temperature.data)}")
++    print(f"Is dask array? {hasattr(ds_zarr.temperature.data, 'chunks')}")
++
++print("Test completed")
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 00000000..b302357e
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,47 @@
++import xarray as xr
++import numpy as np
++import tempfile
++import os
++
++# Create a small test zarr dataset to verify the fix
++print("Creating test zarr dataset...")
++
++# Create a simple dataset
++data = np.random.rand(10, 20)
++dims = ('x', 'y')
++coords = {'x': np.arange(10), 'y': np.arange(20)}
++ds = xr.Dataset({'temperature': (dims, data, {'units': 'degrees'})}, coords=coords)
++
++# Save it as zarr
++with tempfile.TemporaryDirectory() as tmpdir:
++    zarr_path = os.path.join(tmpdir, 'test.zarr')
++    ds.to_zarr(zarr_path)
++    
++    print(f"Dataset saved to zarr at {zarr_path}")
++    
++    # Now open it and test accessing chunks
++    print("Opening zarr dataset...")
++    ds_zarr = xr.open_dataset(zarr_path, engine='zarr')
++    
++    print("Dataset opened successfully")
++    print(f"Dataset variables: {list(ds_zarr.variables.keys())}")
++    
++    # Test accessing chunks - this should be fast now
++    print("Accessing chunks attribute...")
++    try:
++        chunks = ds_zarr.chunks
++        print(f"Chunks: {chunks}")
++        print("SUCCESS: Chunks accessed without loading entire array!")
++    except Exception as e:
++        print(f"Error accessing chunks: {e}")
++    
++    # Also test individual variable chunksizes
++    print("Testing individual variable chunksizes...")
++    try:
++        var_chunks = ds_zarr.temperature.chunksizes
++        print(f"Variable chunksizes: {var_chunks}")
++        print("SUCCESS: Variable chunksizes accessed without loading entire array!")
++    except Exception as e:
++        print(f"Error accessing variable chunksizes: {e}")
++
++print("Test completed")
+diff --git a/test_original_issue.py b/test_original_issue.py
+new file mode 100644
+index 00000000..9dd6ecdc
+--- /dev/null
++++ b/test_original_issue.py
+@@ -0,0 +1,38 @@
++import xarray as xr
++import time
++
++print("Testing the original issue scenario...")
++print("Note: We'll use a timeout to avoid hanging if the issue still exists")
++
++# Test with a simple approach that should be fast if our fix works
++def test_with_timeout():
++    start_time = time.time()
++    timeout = 10  # 10 seconds timeout
++    
++    try:
++        # This is the exact code from the PR description
++        url = "https://ncsa.osn.xsede.org/Pangeo/pangeo-forge/swot_adac/FESOM/surf/fma.zarr"
++        print("Opening dataset...")
++        ds = xr.open_dataset(url, engine='zarr')  # note that ds is not chunked but still uses lazy loading
++        print("Dataset opened successfully")
++        
++        print("Accessing chunks attribute...")
++        chunks = ds.chunks
++        print(f"SUCCESS! Chunks: {chunks}")
++        print(f"Time taken: {time.time() - start_time:.2f} seconds")
++        return True
++        
++    except Exception as e:
++        print(f"Error: {e}")
++        return False
++    finally:
++        if time.time() - start_time > timeout:
++            print("TIMEOUT: Operation took too long, indicating the issue still exists")
++            return False
++
++# Run the test
++success = test_with_timeout()
++if success:
++    print("✓ Fix verified - original issue is resolved!")
++else:
++    print("✗ Issue may still exist")
+diff --git a/xarray/core/common.py b/xarray/core/common.py
+index 3c328f42..a3636cba 100644
+--- a/xarray/core/common.py
++++ b/xarray/core/common.py
+@@ -2023,7 +2023,7 @@ def get_chunksizes(
+ 
+     chunks: dict[Any, tuple[int, ...]] = {}
+     for v in variables:
+-        if hasattr(v.data, "chunks"):
++        if hasattr(v._data, "chunks"):
+             for dim, c in v.chunksizes.items():
+                 if dim in chunks and c != chunks[dim]:
+                     raise ValueError(
+diff --git a/xarray/core/variable.py b/xarray/core/variable.py
+index 2d115ff0..17b37260 100644
+--- a/xarray/core/variable.py
++++ b/xarray/core/variable.py
+@@ -1015,7 +1015,7 @@ class Variable(AbstractArray, NdimSizeLenMixin, VariableArithmetic):
+         xarray.unify_chunks
+         """
+         if hasattr(self._data, "chunks"):
+-            return Frozen({dim: c for dim, c in zip(self.dims, self.data.chunks)})
++            return Frozen({dim: c for dim, c in zip(self.dims, self._data.chunks)})
+         else:
+             return {}
+ 
+@@ -1268,7 +1268,7 @@ class Variable(AbstractArray, NdimSizeLenMixin, VariableArithmetic):
+             # chunked data should come out with the same chunks; this makes
+             # it feasible to combine shifted and unshifted data
+             # TODO: remove this once dask.array automatically aligns chunks
+-            data = data.rechunk(self.data.chunks)
++            data = data.rechunk(self._data.chunks)
+ 
+         return self._replace(data=data)
+ 
+@@ -1427,7 +1427,7 @@ class Variable(AbstractArray, NdimSizeLenMixin, VariableArithmetic):
+             # chunked data should come out with the same chunks; this makes
+             # it feasible to combine shifted and unshifted data
+             # TODO: remove this once dask.array automatically aligns chunks
+-            data = data.rechunk(self.data.chunks)
++            data = data.rechunk(self._data.chunks)
+ 
+         return self._replace(data=data)
+ 

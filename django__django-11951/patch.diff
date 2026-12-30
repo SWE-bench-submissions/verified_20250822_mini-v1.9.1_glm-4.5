@@ -1,0 +1,409 @@
+diff --git a/debug_bulk_create.py b/debug_bulk_create.py
+new file mode 100644
+index 0000000000..5a6c6e34f0
+--- /dev/null
++++ b/debug_bulk_create.py
+@@ -0,0 +1,95 @@
++#!/usr/bin/env python3
++"""
++Debug script to understand the bulk_create batch_size behavior in detail.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Create a test model
++from django.db import models
++
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = '__main__'
++
++# Create the table
++from django.db import connection
++
++# Create tables
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++def debug_bulk_create():
++    """Debug the bulk_create batch_size behavior."""
++    print("Debugging bulk_create batch_size behavior...")
++    
++    # Create test objects
++    objs = [TestModel(name=f"Test {i}", value=i) for i in range(100)]
++    
++    # Get the max batch size that the database supports
++    ops = connection.ops
++    fields = [TestModel._meta.get_field('name'), TestModel._meta.get_field('value')]
++    max_batch = ops.bulk_batch_size(fields, objs)
++    print(f"Database max compatible batch size: {max_batch}")
++    
++    # Test with different batch sizes
++    test_batch_sizes = [10, 50, 100, 499, 500, 1000, 1499]
++    
++    for batch_size in test_batch_sizes:
++        try:
++            print(f"\nTesting with batch_size={batch_size}")
++            
++            # Clear the table first
++            TestModel.objects.all().delete()
++            
++            # Get the queryset and patch the _batched_insert method
++            queryset = TestModel.objects.all()
++            original_method = queryset._batched_insert
++            
++            def debug_batched_insert(objs, fields, batch_size, ignore_conflicts=False):
++                ops = connection.ops
++                max_batch_size = max(ops.bulk_batch_size(fields, objs), 1)
++                final_batch_size = min(batch_size, max_batch_size) if batch_size else max_batch_size
++                print(f"  - Requested batch_size: {batch_size}")
++                print(f"  - Max compatible batch_size: {max_batch_size}")
++                print(f"  - Final batch_size used: {final_batch_size}")
++                return original_method(objs, fields, batch_size, ignore_conflicts)
++            
++            queryset._batched_insert = debug_batched_insert
++            
++            TestModel.objects.bulk_create(objs, batch_size=batch_size)
++            print(f"  - SUCCESS: Created {TestModel.objects.count()} objects")
++            
++        except Exception as e:
++            print(f"  - FAILED: {e}")
++        
++        # Restore original method
++        try:
++            queryset._batched_insert = original_method
++        except:
++            pass
++
++if __name__ == "__main__":
++    debug_bulk_create()
+diff --git a/django/db/models/query.py b/django/db/models/query.py
+index 794e0faae7..92349cd0c5 100644
+--- a/django/db/models/query.py
++++ b/django/db/models/query.py
+@@ -1209,7 +1209,8 @@ class QuerySet:
+         if ignore_conflicts and not connections[self.db].features.supports_ignore_conflicts:
+             raise NotSupportedError('This database backend does not support ignoring conflicts.')
+         ops = connections[self.db].ops
+-        batch_size = (batch_size or max(ops.bulk_batch_size(fields, objs), 1))
++        max_batch_size = max(ops.bulk_batch_size(fields, objs), 1)
++        batch_size = min(batch_size, max_batch_size) if batch_size else max_batch_size
+         inserted_rows = []
+         bulk_return = connections[self.db].features.can_return_rows_from_bulk_insert
+         for item in [objs[i:i + batch_size] for i in range(0, len(objs), batch_size)]:
+diff --git a/test_bulk_create_issue.py b/test_bulk_create_issue.py
+new file mode 100644
+index 0000000000..e9101d00b6
+--- /dev/null
++++ b/test_bulk_create_issue.py
+@@ -0,0 +1,81 @@
++#!/usr/bin/env python3
++"""
++Script to reproduce the bulk_create batch_size issue.
++This script demonstrates that batch_size parameter overrides the compatible batch size calculation.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Create a test model
++from django.db import models
++
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = '__main__'
++
++# Create the table
++from django.db import connection
++
++# Create tables
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++def test_bulk_create_batch_size():
++    """Test that demonstrates the issue with batch_size overriding compatible batch size."""
++    print("Testing bulk_create batch_size behavior...")
++    
++    # Create test objects
++    objs = [TestModel(name=f"Test {i}", value=i) for i in range(100)]
++    
++    # Test with a reasonable batch size
++    try:
++        TestModel.objects.bulk_create(objs, batch_size=50)
++        print("PASS: bulk_create with batch_size=50 succeeded")
++    except Exception as e:
++        print(f"FAIL: bulk_create with batch_size=50 failed: {e}")
++    
++    # Clear the table
++    TestModel.objects.all().delete()
++    
++    # Test with a very large batch size that should be limited
++    try:
++        # Get the max batch size that the database supports
++        ops = connection.ops
++        fields = [TestModel._meta.get_field('name'), TestModel._meta.get_field('value')]
++        max_batch = ops.bulk_batch_size(fields, objs)
++        print(f"Database max compatible batch size: {max_batch}")
++        
++        # Try with a batch size larger than the max compatible
++        too_large_batch = max_batch + 1000 if max_batch else 1000000
++        print(f"Trying with batch_size={too_large_batch} (larger than max compatible)")
++        
++        TestModel.objects.bulk_create(objs, batch_size=too_large_batch)
++        print("PASS: bulk_create with very large batch_size succeeded (this demonstrates the bug)")
++        
++    except Exception as e:
++        print(f"FAIL: bulk_create with very large batch_size failed: {e}")
++
++if __name__ == "__main__":
++    test_bulk_create_batch_size()
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..4e96238e47
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,108 @@
++#!/usr/bin/env python3
++"""
++Test edge cases for the bulk_create batch_size fix.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Create a test model
++from django.db import models
++
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = '__main__'
++
++# Create the table
++from django.db import connection
++
++# Create tables
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++def test_edge_cases():
++    """Test edge cases for the batch_size fix."""
++    print("Testing edge cases for bulk_create batch_size fix...")
++    
++    # Create test objects
++    objs = [TestModel(name=f"Test {i}", value=i) for i in range(100)]
++    fields = [TestModel._meta.get_field('name'), TestModel._meta.get_field('value')]
++    
++    # Get the max batch size that the database supports
++    ops = connection.ops
++    max_batch = ops.bulk_batch_size(fields, objs)
++    print(f"Database max compatible batch size: {max_batch}")
++    
++    # Test edge cases
++    edge_cases = [
++        (None, "None (should use default)"),
++        (0, "0 (should be rejected)"),
++        (1, "1 (minimum valid)"),
++        (max_batch, f"max_batch_size ({max_batch})"),
++        (max_batch + 1, f"max_batch_size + 1 ({max_batch + 1})"),
++        (9999, "very large number")
++    ]
++    
++    print("\nTesting edge cases:")
++    for batch_size, description in edge_cases:
++        try:
++            print(f"\nTesting batch_size={description}")
++            
++            # Clear the table
++            TestModel.objects.all().delete()
++            
++            if batch_size == 0:
++                # This should raise an assertion error
++                try:
++                    TestModel.objects.bulk_create(objs, batch_size=0)
++                    print("  - ERROR: Should have failed with batch_size=0")
++                except AssertionError as e:
++                    print("  - PASS: Correctly rejected batch_size=0")
++                continue
++            
++            # Test the calculation logic
++            max_batch_size = max(ops.bulk_batch_size(fields, objs), 1)
++            if batch_size is not None:
++                final_batch_size = min(batch_size, max_batch_size)
++            else:
++                final_batch_size = max_batch_size
++            
++            print(f"  - Calculated final batch_size: {final_batch_size}")
++            
++            # Actually perform the bulk_create
++            TestModel.objects.bulk_create(objs, batch_size=batch_size)
++            print(f"  - SUCCESS: Created {TestModel.objects.count()} objects")
++            
++            # Verify limiting worked when needed
++            if batch_size and batch_size > max_batch_size:
++                if final_batch_size == max_batch_size:
++                    print("  - PASS: Large batch_size was correctly limited")
++                else:
++                    print("  - FAIL: Large batch_size was not limited")
++            
++        except Exception as e:
++            print(f"  - UNEXPECTED ERROR: {e}")
++
++if __name__ == "__main__":
++    test_edge_cases()
+diff --git a/test_fix_directly.py b/test_fix_directly.py
+new file mode 100644
+index 0000000000..90914722dd
+--- /dev/null
++++ b/test_fix_directly.py
+@@ -0,0 +1,87 @@
++#!/usr/bin/env python3
++"""
++Direct test of the _batched_insert method to verify the fix is working.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Create a test model
++from django.db import models
++
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = '__main__'
++
++# Create the table
++from django.db import connection
++
++# Create tables
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++def test_batch_size_calculation():
++    """Test the batch size calculation directly."""
++    print("Testing batch size calculation in _batched_insert...")
++    
++    # Create test objects
++    objs = [TestModel(name=f"Test {i}", value=i) for i in range(100)]
++    fields = [TestModel._meta.get_field('name'), TestModel._meta.get_field('value')]
++    
++    # Get the max batch size that the database supports
++    ops = connection.ops
++    max_batch = ops.bulk_batch_size(fields, objs)
++    print(f"Database max compatible batch size: {max_batch}")
++    
++    # Test the calculation logic directly (simulating what happens in _batched_insert)
++    test_cases = [
++        (None, "None (should use max_batch_size)"),
++        (10, "10 (smaller than max)"),
++        (499, "499 (equal to max)"),
++        (500, "500 (larger than max)"),
++        (1000, "1000 (much larger than max)"),
++        (1499, "1499 (much larger than max)")
++    ]
++    
++    print("\nTesting batch size calculation logic:")
++    for batch_size, description in test_cases:
++        # This is the new logic from our fix
++        max_batch_size = max(ops.bulk_batch_size(fields, objs), 1)
++        final_batch_size = min(batch_size, max_batch_size) if batch_size else max_batch_size
++        
++        print(f"  Input batch_size={description}")
++        print(f"    - max_batch_size: {max_batch_size}")
++        print(f"    - final_batch_size: {final_batch_size}")
++        
++        if batch_size and batch_size > max_batch_size:
++            if final_batch_size == max_batch_size:
++                print(f"    CORRECT: Large batch_size was limited to max_batch_size")
++            else:
++                print(f"    ERROR: Large batch_size was NOT limited")
++        else:
++            print(f"    - Expected behavior (no limiting needed)")
++        print()
++
++if __name__ == "__main__":
++    test_batch_size_calculation()

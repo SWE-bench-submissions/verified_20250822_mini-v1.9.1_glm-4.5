@@ -1,0 +1,284 @@
+diff --git a/final_comprehensive_test.py b/final_comprehensive_test.py
+new file mode 100644
+index 0000000000..898dd37f01
+--- /dev/null
++++ b/final_comprehensive_test.py
+@@ -0,0 +1,76 @@
++from sympy import *
++from sympy.polys.densetools import dup_clear_denoms
++from sympy.polys.domains import EX
++
++def test_original_issue():
++    """Test the exact issue described in the PR"""
++    print("=== Testing Original Issue ===")
++    x = symbols("x")
++    f = Poly(sympify("-117968192370600*18**(1/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3)) - 15720318185*2**(2/3)*3**(1/3)*(24201 + 253*sqrt(9165))**(2/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3)) + 15720318185*12**(1/3)*(24201 + 253*sqrt(9165))**(2/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3)) + 117968192370600*2**(1/3)*3**(2/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3))"), x)
++    
++    coeff, bad_poly = f.clear_denoms()
++    
++    # Test the main issues from the PR
++    assert bad_poly.is_zero == True, f"Expected is_zero=True, got {bad_poly.is_zero}"
++    assert str(bad_poly.rep) == "DMP([], EX, None)", f"Expected empty rep, got {bad_poly.rep}"
++    
++    # Test that methods work correctly
++    terms_gcd_result = bad_poly.terms_gcd()
++    assert terms_gcd_result == ((0,), bad_poly), f"terms_gcd failed: {terms_gcd_result}"
++    
++    primitive_result = bad_poly.primitive()
++    assert primitive_result == (0, bad_poly), f"primitive failed: {primitive_result}"
++    
++    print("✓ Original issue fixed successfully!")
++
++def test_edge_case_zero_after_clear_denoms():
++    """Test cases where polynomial becomes zero after clearing denominators"""
++    print("\n=== Testing Edge Cases: Zero After Clear Denoms ===")
++    
++    # Case 1: Polynomial with coefficients that sum to zero
++    x = symbols("x")
++    f = Poly((1/2)*x + (-1/2)*x, x, domain='QQ')
++    coeff, result = f.clear_denoms()
++    assert result.is_zero == True, f"Expected zero polynomial, got {result}"
++    assert str(result.rep).startswith("DMP([],"), f"Expected empty rep, got {result.rep}"
++    print("✓ Zero sum coefficients test passed")
++    
++    # Case 2: Direct zero polynomial
++    f = Poly(0, x, domain='QQ')
++    coeff, result = f.clear_denoms()
++    assert result.is_zero == True, f"Expected zero polynomial, got {result}"
++    assert str(result.rep).startswith("DMP([],"), f"Expected empty rep, got {result.rep}"
++    print("✓ Direct zero polynomial test passed")
++    
++    # Case 3: Polynomial that simplifies to zero
++    f = Poly((2/3)*x - (2/3)*x, x, domain='QQ')
++    coeff, result = f.clear_denoms()
++    assert result.is_zero == True, f"Expected zero polynomial, got {result}"
++    assert str(result.rep).startswith("DMP([],"), f"Expected empty rep, got {result.rep}"
++    print("✓ Simplified zero polynomial test passed")
++
++def test_non_zero_polynomials_unchanged():
++    """Test that non-zero polynomials still work correctly"""
++    print("\n=== Testing Non-Zero Polynomials Still Work ===")
++    
++    x = symbols("x")
++    
++    # Simple non-zero polynomial
++    f = Poly(x/2 + 1/3, x, domain='QQ')
++    coeff, result = f.clear_denoms()
++    assert result.is_zero == False, f"Expected non-zero polynomial, got {result}"
++    assert str(result.rep) == "DMP([3, 2], QQ, None)", f"Expected [3, 2], got {result.rep}"
++    print("✓ Simple non-zero polynomial test passed")
++    
++    # Polynomial with trailing zeros (should preserve them)
++    f = Poly(x**2 + 2*x, x, domain='QQ')
++    coeff, result = f.clear_denoms()
++    assert result.is_zero == False, f"Expected non-zero polynomial, got {result}"
++    assert len(result.rep.rep) == 3, f"Expected length 3, got {len(result.rep.rep)}"  # [1, 2, 0]
++    print("✓ Polynomial with trailing zeros test passed")
++
++if __name__ == "__main__":
++    test_original_issue()
++    test_edge_case_zero_after_clear_denoms()
++    test_non_zero_polynomials_unchanged()
++    print("\n🎉 All comprehensive tests passed! The fix is working correctly.")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..2c6b1474a2
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,44 @@
++from sympy import *
++
++def test_clear_denoms_issue():
++    x = symbols("x")
++    f = Poly(sympify("-117968192370600*18**(1/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3)) - 15720318185*2**(2/3)*3**(1/3)*(24201 + 253*sqrt(9165))**(2/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3)) + 15720318185*12**(1/3)*(24201 + 253*sqrt(9165))**(2/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3)) + 117968192370600*2**(1/3)*3**(2/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3))"), x)
++    
++    print("Original poly:")
++    print(f)
++    print(f"is_zero: {f.is_zero}")
++    print()
++    
++    coeff, bad_poly = f.clear_denoms()
++    
++    print("After clear_denoms():")
++    print("coeff:", coeff)
++    print("bad_poly:", bad_poly)
++    print("bad_poly.is_zero:", bad_poly.is_zero)
++    print("bad_poly.as_expr():", bad_poly.as_expr())
++    print("bad_poly.as_expr().is_zero:", bad_poly.as_expr().is_zero)
++    print()
++    
++    print("Underlying representation:")
++    print("bad_poly.rep:", bad_poly.rep)
++    print("Expected zero poly rep:", Poly(0, x, domain="EX").rep)
++    print()
++    
++    try:
++        print("Testing terms_gcd():")
++        result = bad_poly.terms_gcd()
++        print("terms_gcd() result:", result)
++    except Exception as e:
++        print("terms_gcd() error:", e)
++    
++    print()
++    
++    try:
++        print("Testing primitive():")
++        result = bad_poly.primitive()
++        print("primitive() result:", result)
++    except Exception as e:
++        print("primitive() error:", e)
++
++if __name__ == "__main__":
++    test_clear_denoms_issue()
+diff --git a/run_clear_denoms_tests.py b/run_clear_denoms_tests.py
+new file mode 100644
+index 0000000000..deb35a02c3
+--- /dev/null
++++ b/run_clear_denoms_tests.py
+@@ -0,0 +1,85 @@
++from sympy.polys.densetools import dup_clear_denoms, dmp_clear_denoms
++from sympy.polys.domains import QQ, ZZ, EX
++from sympy import sin, S
++from sympy.abc import x
++
++def test_dup_clear_denoms():
++    print("Running test_dup_clear_denoms...")
++    
++    # Test empty list (zero polynomial)
++    result = dup_clear_denoms([], QQ, ZZ)
++    expected = (ZZ(1), [])
++    assert result == expected, f"Expected {expected}, got {result}"
++    print("✓ Empty list test passed")
++    
++    # Test single coefficient
++    result = dup_clear_denoms([QQ(1)], QQ, ZZ)
++    expected = (ZZ(1), [QQ(1)])
++    assert result == expected, f"Expected {expected}, got {result}"
++    print("✓ Single coefficient test passed")
++    
++    # Test with fraction
++    result = dup_clear_denoms([QQ(7, 3)], QQ, ZZ)
++    expected = (ZZ(3), [QQ(7)])
++    assert result == expected, f"Expected {expected}, got {result}"
++    print("✓ Fraction test passed")
++    
++    # Test with trailing zeros
++    result = dup_clear_denoms([QQ(3), QQ(1), QQ(0)], QQ, ZZ)
++    expected = (ZZ(1), [QQ(3), QQ(1), QQ(0)])
++    assert result == expected, f"Expected {expected}, got {result}"
++    print("✓ Trailing zeros test passed")
++    
++    # Test with fractions and trailing zeros
++    result = dup_clear_denoms([QQ(1), QQ(1, 2), QQ(0)], QQ, ZZ)
++    expected = (ZZ(2), [QQ(2), QQ(1), QQ(0)])
++    assert result == expected, f"Expected {expected}, got {result}"
++    print("✓ Fractions with trailing zeros test passed")
++    
++    # Test with EX domain
++    result = dup_clear_denoms([EX(S(3)/2), EX(S(9)/4)], EX)
++    expected = (EX(4), [EX(6), EX(9)])
++    assert result == expected, f"Expected {expected}, got {result}"
++    print("✓ EX domain test passed")
++    
++    # Test with EX domain single coefficient
++    result = dup_clear_denoms([EX(7)], EX)
++    expected = (EX(1), [EX(7)])
++    assert result == expected, f"Expected {expected}, got {result}"
++    print("✓ EX domain single coefficient test passed")
++    
++    # Test with EX domain and sin function
++    result = dup_clear_denoms([EX(sin(x)/x), EX(0)], EX)
++    expected = (EX(x), [EX(sin(x)), EX(0)])
++    assert result == expected, f"Expected {expected}, got {result}"
++    print("✓ EX domain with sin function test passed")
++    
++    print("All dup_clear_denoms tests passed!\n")
++
++def test_dmp_clear_denoms():
++    print("Running test_dmp_clear_denoms...")
++    
++    # Test empty list (zero polynomial)
++    result = dmp_clear_denoms([[]], 1, QQ, ZZ)
++    expected = (ZZ(1), [[]])
++    assert result == expected, f"Expected {expected}, got {result}"
++    print("✓ Empty list test passed")
++    
++    # Test single coefficient
++    result = dmp_clear_denoms([[QQ(1)]], 1, QQ, ZZ)
++    expected = (ZZ(1), [[QQ(1)]])
++    assert result == expected, f"Expected {expected}, got {result}"
++    print("✓ Single coefficient test passed")
++    
++    # Test with fraction
++    result = dmp_clear_denoms([[QQ(7, 3)]], 1, QQ, ZZ)
++    expected = (ZZ(3), [[QQ(7)]])
++    assert result == expected, f"Expected {expected}, got {result}"
++    print("✓ Fraction test passed")
++    
++    print("All dmp_clear_denoms tests passed!\n")
++
++if __name__ == "__main__":
++    test_dup_clear_denoms()
++    test_dmp_clear_denoms()
++    print("All tests passed successfully!")
+diff --git a/sympy/polys/densetools.py b/sympy/polys/densetools.py
+index f057824642..ee130a36ca 100644
+--- a/sympy/polys/densetools.py
++++ b/sympy/polys/densetools.py
+@@ -1196,7 +1196,7 @@ def dup_clear_denoms(f, K0, K1=None, convert=False):
+         common = K1.lcm(common, K0.denom(c))
+ 
+     if not K1.is_one(common):
+-        f = dup_mul_ground(f, common, K0)
++        f = dup_strip(dup_mul_ground(f, common, K0))
+ 
+     if not convert:
+         return common, f
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..6e82940d31
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,42 @@
++from sympy import *
++
++def test_edge_cases():
++    x = symbols("x")
++    
++    print("=== Test 1: Original issue ===")
++    f = Poly(sympify("-117968192370600*18**(1/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3)) - 15720318185*2**(2/3)*3**(1/3)*(24201 + 253*sqrt(9165))**(2/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3)) + 15720318185*12**(1/3)*(24201 + 253*sqrt(9165))**(2/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3)) + 117968192370600*2**(1/3)*3**(2/3)/(217603955769048*(24201 + 253*sqrt(9165))**(1/3) + 2273005839412*sqrt(9165)*(24201 + 253*sqrt(9165))**(1/3))"), x)
++    coeff, result = f.clear_denoms()
++    print(f"Result is_zero: {result.is_zero}")
++    print(f"Result rep: {result.rep}")
++    print()
++    
++    print("=== Test 2: Simple non-zero polynomial ===")
++    f2 = Poly(x/2 + 1/3, x, domain='QQ')
++    coeff, result = f2.clear_denoms()
++    print(f"Original: {f2}")
++    print(f"After clear_denoms: {result}")
++    print(f"Result is_zero: {result.is_zero}")
++    print(f"Result rep: {result.rep}")
++    print()
++    
++    print("=== Test 3: Simple zero polynomial ===")
++    f3 = Poly(0, x)
++    coeff, result = f3.clear_denoms()
++    print(f"Original: {f3}")
++    print(f"After clear_denoms: {result}")
++    print(f"Result is_zero: {result.is_zero}")
++    print(f"Result rep: {result.rep}")
++    print()
++    
++    print("=== Test 4: Polynomial with rational coefficients ===")
++    f4 = Poly(2*x/3 + 4/5, x, domain='QQ')
++    coeff, result = f4.clear_denoms()
++    print(f"Original: {f4}")
++    print(f"After clear_denoms: {result}")
++    print(f"Coeff: {coeff}")
++    print(f"Result is_zero: {result.is_zero}")
++    print(f"Result rep: {result.rep}")
++    print()
++
++if __name__ == "__main__":
++    test_edge_cases()

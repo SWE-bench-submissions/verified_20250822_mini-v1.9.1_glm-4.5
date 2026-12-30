@@ -1,0 +1,135 @@
+diff --git a/original_pr_test.py b/original_pr_test.py
+new file mode 100644
+index 000000000..7ccbde6d0
+--- /dev/null
++++ b/original_pr_test.py
+@@ -0,0 +1,22 @@
++from sklearn.mixture import GaussianMixture
++from sklearn.utils.testing import assert_array_equal
++import numpy
++
++print('Testing original PR issue...')
++X = numpy.random.randn(1000,5)
++
++print('no n_init')
++gm = GaussianMixture(n_components=5)
++c1 = gm.fit_predict(X)
++c2 = gm.predict(X)
++assert_array_equal(c1,c2)
++print('PASS: no n_init works correctly')
++
++print('n_init=5')
++gm = GaussianMixture(n_components=5, n_init=5)
++c1 = gm.fit_predict(X)
++c2 = gm.predict(X)
++assert_array_equal(c1,c2)
++print('PASS: n_init=5 works correctly')
++
++print('Original PR issue has been resolved!')
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 000000000..2dab09875
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,29 @@
++from sklearn.mixture import GaussianMixture
++from sklearn.utils.testing import assert_array_equal
++import numpy as np
++
++print('Reproducing the GaussianMixture issue...')
++
++# Generate random data
++X = np.random.randn(1000, 5)
++
++print('Testing without n_init...')
++gm = GaussianMixture(n_components=5)
++c1 = gm.fit_predict(X)
++c2 = gm.predict(X)
++try:
++    assert_array_equal(c1, c2)
++    print('PASS No n_init: PASSED')
++except AssertionError:
++    print('FAIL No n_init: FAILED')
++
++print('Testing with n_init=5...')
++gm = GaussianMixture(n_components=5, n_init=5)
++c1 = gm.fit_predict(X)
++c2 = gm.predict(X)
++try:
++    assert_array_equal(c1, c2)
++    print('PASS n_init=5: PASSED')
++except AssertionError:
++    print('FAIL n_init=5: FAILED')
++    print(f'Mismatch percentage: {np.mean(c1 != c2) * 100:.1f}%')
+diff --git a/rigorous_test.py b/rigorous_test.py
+new file mode 100644
+index 000000000..a53ce3cf9
+--- /dev/null
++++ b/rigorous_test.py
+@@ -0,0 +1,39 @@
++from sklearn.mixture import GaussianMixture
++from sklearn.utils.testing import assert_array_equal
++import numpy as np
++
++print('Running rigorous test for GaussianMixture consistency...')
++
++# Set random seed for reproducibility
++np.random.seed(42)
++
++# Generate random data
++X = np.random.randn(1000, 5)
++
++# Test multiple times to catch the issue
++for i in range(10):
++    print(f'Test iteration {i+1}:')
++    
++    # Test with n_init > 1
++    gm = GaussianMixture(n_components=5, n_init=5, random_state=i)
++    
++    # Test fit_predict vs predict consistency
++    c1 = gm.fit_predict(X)
++    c2 = gm.predict(X)
++    
++    try:
++        assert_array_equal(c1, c2)
++        print('  PASS fit_predict vs predict: CONSISTENT')
++    except AssertionError:
++        mismatch_pct = np.mean(c1 != c2) * 100
++        print(f'  FAIL fit_predict vs predict: INCONSISTENT ({mismatch_pct:.1f}% mismatch)')
++    
++    # Also test that multiple calls to predict give the same result
++    c3 = gm.predict(X)
++    try:
++        assert_array_equal(c2, c3)
++        print('  PASS predict consistency: CONSISTENT')
++    except AssertionError:
++        print('  FAIL predict consistency: INCONSISTENT')
++
++print('Rigorous test completed.')
+diff --git a/sklearn/mixture/base.py b/sklearn/mixture/base.py
+index bd34333c0..1a4689e0b 100644
+--- a/sklearn/mixture/base.py
++++ b/sklearn/mixture/base.py
+@@ -257,10 +257,6 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
+                 best_params = self._get_parameters()
+                 best_n_iter = n_iter
+ 
+-        # Always do a final e-step to guarantee that the labels returned by
+-        # fit_predict(X) are always consistent with fit(X).predict(X)
+-        # for any value of max_iter and tol (and any random_state).
+-        _, log_resp = self._e_step(X)
+ 
+         if not self.converged_:
+             warnings.warn('Initialization %d did not converge. '
+@@ -273,6 +269,11 @@ class BaseMixture(DensityMixin, BaseEstimator, metaclass=ABCMeta):
+         self.n_iter_ = best_n_iter
+         self.lower_bound_ = max_lower_bound
+ 
++        # Always do a final e-step to guarantee that the labels returned by
++        # fit_predict(X) are always consistent with fit(X).predict(X)
++        # for any value of max_iter and tol (and any random_state).
++        _, log_resp = self._e_step(X)
++
+         return log_resp.argmax(axis=1)
+ 
+     def _e_step(self, X):

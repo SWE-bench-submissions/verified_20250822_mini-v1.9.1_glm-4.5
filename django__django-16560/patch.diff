@@ -1,0 +1,416 @@
+diff --git a/debug_unique_error.py b/debug_unique_error.py
+new file mode 100644
+index 0000000000..ff2aadcd84
+--- /dev/null
++++ b/debug_unique_error.py
+@@ -0,0 +1,65 @@
++#!/usr/bin/env python
++"""
++Debug script to understand how unique_error_message works.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.db import models, connection
++from django.db.models.constraints import UniqueConstraint
++from django.core.exceptions import ValidationError
++
++# Create a simple model for testing
++class TestModel(models.Model):
++    name = models.CharField(max_length=100, unique=True)
++    age = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test'
++
++def debug_unique_error_message():
++    """Debug what unique_error_message returns."""
++    # Create tables
++    with connection.schema_editor() as schema_editor:
++        schema_editor.create_model(TestModel)
++    
++    # Create first instance
++    instance1 = TestModel(name='Test', age=25)
++    instance1.save()
++    
++    # Create second instance with same name
++    instance2 = TestModel(name='Test', age=30)
++    
++    # Call unique_error_message directly
++    result = instance2.unique_error_message(TestModel, ['name'])
++    print(f"unique_error_message returned: {repr(result)}")
++    print(f"Type: {type(result)}")
++    
++    if hasattr(result, 'code'):
++        print(f"Code: {result.code}")
++    else:
++        print("No code attribute")
++
++if __name__ == '__main__':
++    debug_unique_error_message()
+diff --git a/django/db/models/constraints.py b/django/db/models/constraints.py
+index 075ecee1be..c84e33e8f0 100644
+--- a/django/db/models/constraints.py
++++ b/django/db/models/constraints.py
+@@ -22,7 +22,8 @@ class BaseConstraint:
+ 
+     # RemovedInDjango60Warning: When the deprecation ends, replace with:
+     # def __init__(self, *, name, violation_error_message=None):
+-    def __init__(self, *args, name=None, violation_error_message=None):
++    def __init__(self, *args, name=None, violation_error_message=None,
++        violation_error_code=None):
+         # RemovedInDjango60Warning.
+         if name is None and not args:
+             raise TypeError(
+@@ -34,6 +35,7 @@ class BaseConstraint:
+             self.violation_error_message = violation_error_message
+         else:
+             self.violation_error_message = self.default_violation_error_message
++        self.violation_error_code = violation_error_code
+         # RemovedInDjango60Warning.
+         if args:
+             warnings.warn(
+@@ -74,6 +76,8 @@ class BaseConstraint:
+             and self.violation_error_message != self.default_violation_error_message
+         ):
+             kwargs["violation_error_message"] = self.violation_error_message
++        if self.violation_error_code is not None:
++            kwargs["violation_error_code"] = self.violation_error_code
+         return (path, (), kwargs)
+ 
+     def clone(self):
+@@ -82,13 +86,14 @@ class BaseConstraint:
+ 
+ 
+ class CheckConstraint(BaseConstraint):
+-    def __init__(self, *, check, name, violation_error_message=None):
++    def __init__(self, *, check, name, violation_error_message=None,
++        violation_error_code=None):
+         self.check = check
+         if not getattr(check, "conditional", False):
+             raise TypeError(
+                 "CheckConstraint.check must be a Q instance or boolean expression."
+             )
+-        super().__init__(name=name, violation_error_message=violation_error_message)
++        super().__init__(name=name, violation_error_message=violation_error_message, violation_error_code=violation_error_code)
+ 
+     def _get_check_sql(self, model, schema_editor):
+         query = Query(model=model, alias_cols=False)
+@@ -112,7 +117,7 @@ class CheckConstraint(BaseConstraint):
+         against = instance._get_field_value_map(meta=model._meta, exclude=exclude)
+         try:
+             if not Q(self.check).check(against, using=using):
+-                raise ValidationError(self.get_violation_error_message())
++                raise ValidationError(self.get_violation_error_message(), code=self.violation_error_code)
+         except FieldError:
+             pass
+ 
+@@ -164,6 +169,7 @@ class UniqueConstraint(BaseConstraint):
+         include=None,
+         opclasses=(),
+         violation_error_message=None,
++        violation_error_code=None,
+     ):
+         if not name:
+             raise ValueError("A unique constraint must be named.")
+@@ -213,7 +219,7 @@ class UniqueConstraint(BaseConstraint):
+             F(expression) if isinstance(expression, str) else expression
+             for expression in expressions
+         )
+-        super().__init__(name=name, violation_error_message=violation_error_message)
++        super().__init__(name=name, violation_error_message=violation_error_message, violation_error_code=violation_error_code)
+ 
+     @property
+     def contains_expressions(self):
+@@ -385,14 +391,14 @@ class UniqueConstraint(BaseConstraint):
+         if not self.condition:
+             if queryset.exists():
+                 if self.expressions:
+-                    raise ValidationError(self.get_violation_error_message())
++                    raise ValidationError(self.get_violation_error_message(), code=self.violation_error_code)
+                 # When fields are defined, use the unique_error_message() for
+                 # backward compatibility.
+                 for model, constraints in instance.get_constraints():
+                     for constraint in constraints:
+                         if constraint is self:
+                             raise ValidationError(
+-                                instance.unique_error_message(model, self.fields)
++                                ValidationError(str(instance.unique_error_message(model, self.fields)), code=self.violation_error_code)
+                             )
+         else:
+             against = instance._get_field_value_map(meta=model._meta, exclude=exclude)
+@@ -400,6 +406,6 @@ class UniqueConstraint(BaseConstraint):
+                 if (self.condition & Exists(queryset.filter(self.condition))).check(
+                     against, using=using
+                 ):
+-                    raise ValidationError(self.get_violation_error_message())
++                    raise ValidationError(self.get_violation_error_message(), code=self.violation_error_code)
+             except FieldError:
+                 pass
+diff --git a/test_constraint_code.py b/test_constraint_code.py
+new file mode 100644
+index 0000000000..8a6a2ca7a6
+--- /dev/null
++++ b/test_constraint_code.py
+@@ -0,0 +1,152 @@
++#!/usr/bin/env python
++"""
++Test script to verify that the violation_error_code parameter works in BaseConstraint.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.db import models, connection
++from django.db.models.constraints import CheckConstraint, UniqueConstraint
++from django.core.exceptions import ValidationError
++
++# Create a simple model for testing
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    age = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test'
++        constraints = [
++            CheckConstraint(
++                check=models.Q(age__gte=0),
++                name='age_non_negative',
++                violation_error_message='Age must be non-negative.',
++                violation_error_code='invalid_age'
++            ),
++            UniqueConstraint(
++                fields=['name'],
++                name='unique_name',
++                violation_error_message='Name must be unique.',
++                violation_error_code='unique_violation'
++            )
++        ]
++
++def setup_database():
++    """Create the database table."""
++    with connection.schema_editor() as schema_editor:
++        schema_editor.create_model(TestModel)
++
++def test_check_constraint_code():
++    """Test that CheckConstraint uses the custom error code."""
++    # Create an instance with invalid age
++    instance = TestModel(name='Test', age=-5)
++    
++    try:
++        # This should raise ValidationError with our custom code
++        instance.full_clean()
++        print("ERROR: ValidationError was not raised!")
++        return False
++    except ValidationError as e:
++        print(f"CheckConstraint ValidationError raised: {e}")
++        # Access the code from the first error in the error_list
++        if hasattr(e, 'error_dict'):
++            # Get the first error from the error_dict
++            for field_name, error_list in e.error_dict.items():
++                if error_list:
++                    error_code = error_list[0].code
++                    print(f"Error code: {error_code}")
++                    if error_code == 'invalid_age':
++                        print("SUCCESS: CheckConstraint used custom error code!")
++                        return True
++                    else:
++                        print(f"ERROR: Expected code 'invalid_age', got '{error_code}'")
++                        return False
++        elif hasattr(e, 'code'):
++            print(f"Error code: {e.code}")
++            if e.code == 'invalid_age':
++                print("SUCCESS: CheckConstraint used custom error code!")
++                return True
++            else:
++                print(f"ERROR: Expected code 'invalid_age', got '{e.code}'")
++                return False
++        
++        print("ERROR: Could not find error code")
++        return False
++
++def test_unique_constraint_code():
++    """Test that UniqueConstraint uses the custom error code."""
++    # Create first instance
++    TestModel.objects.create(name='Duplicate', age=25)
++    
++    # Try to create duplicate
++    instance = TestModel(name='Duplicate', age=30)
++    
++    try:
++        # This should raise ValidationError with our custom code
++        instance.full_clean()
++        print("ERROR: ValidationError was not raised!")
++        return False
++    except ValidationError as e:
++        print(f"UniqueConstraint ValidationError raised: {e}")
++        # Access the code from the first error in the error_list
++        if hasattr(e, 'error_dict'):
++            # Get the first error from the error_dict
++            for field_name, error_list in e.error_dict.items():
++                if error_list:
++                    error_code = error_list[0].code
++                    print(f"Error code: {error_code}")
++                    if error_code == 'unique_violation':
++                        print("SUCCESS: UniqueConstraint used custom error code!")
++                        return True
++                    else:
++                        print(f"ERROR: Expected code 'unique_violation', got '{error_code}'")
++                        return False
++        elif hasattr(e, 'code'):
++            print(f"Error code: {e.code}")
++            if e.code == 'unique_violation':
++                print("SUCCESS: UniqueConstraint used custom error code!")
++                return True
++            else:
++                print(f"ERROR: Expected code 'unique_violation', got '{e.code}'")
++                return False
++        
++        print("ERROR: Could not find error code")
++        return False
++
++if __name__ == '__main__':
++    print("Setting up database...")
++    setup_database()
++    
++    print("Testing CheckConstraint with custom error code...")
++    check_result = test_check_constraint_code()
++    
++    print("\nTesting UniqueConstraint with custom error code...")
++    unique_result = test_unique_constraint_code()
++    
++    if check_result and unique_result:
++        print("\nAll tests PASSED!")
++        sys.exit(0)
++    else:
++        print("\nSome tests FAILED!")
++        sys.exit(1)
+diff --git a/test_message_formatting.py b/test_message_formatting.py
+new file mode 100644
+index 0000000000..8d99519c56
+--- /dev/null
++++ b/test_message_formatting.py
+@@ -0,0 +1,82 @@
++#!/usr/bin/env python
++"""
++Test script to verify that error message formatting still works correctly.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.db import models, connection
++from django.db.models.constraints import UniqueConstraint
++from django.core.exceptions import ValidationError
++
++# Create a simple model for testing
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    age = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test'
++        constraints = [
++            UniqueConstraint(
++                fields=['name'],
++                name='unique_name',
++                violation_error_message='Custom message: %(model_name)s with this %(field_label)s already exists.',
++                violation_error_code='unique_violation'
++            )
++        ]
++
++def test_message_formatting():
++    """Test that error message formatting works correctly."""
++    # Create tables
++    with connection.schema_editor() as schema_editor:
++        schema_editor.create_model(TestModel)
++    
++    # Create first instance
++    TestModel.objects.create(name='Test', age=25)
++    
++    # Try to create duplicate
++    instance = TestModel(name='Test', age=30)
++    
++    try:
++        instance.full_clean()
++        print("ERROR: ValidationError was not raised!")
++        return False
++    except ValidationError as e:
++        print(f"ValidationError raised: {e}")
++        # Access the message from the first error in the error_list
++        if hasattr(e, 'error_dict'):
++            for field_name, error_list in e.error_dict.items():
++                if error_list:
++                    message = error_list[0].message
++                    print(f"Formatted message: {message}")
++                    if 'Test model' in message and 'Name' in message:
++                        print("SUCCESS: Message formatting works correctly!")
++                        return True
++                    else:
++                        print("ERROR: Message formatting is not working correctly")
++                        return False
++        return False
++
++if __name__ == '__main__':
++    test_message_formatting()

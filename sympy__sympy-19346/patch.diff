@@ -1,0 +1,71 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..19b88fd29c
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,14 @@
++from sympy import srepr
++from sympy.abc import x, y
++
++print("Testing lists:")
++print(srepr([x, y]))
++
++print("\nTesting tuples:")
++print(srepr((x, y)))
++
++print("\nTesting sets:")
++print(srepr({x, y}))
++
++print("\nTesting dictionaries:")
++print(srepr({x: y}))
+diff --git a/sympy/printing/repr.py b/sympy/printing/repr.py
+index c936a692c0..640c21a1d4 100644
+--- a/sympy/printing/repr.py
++++ b/sympy/printing/repr.py
+@@ -143,6 +143,15 @@ def _print_EmptySequence(self, expr):
+ 
+     def _print_list(self, expr):
+         return "[%s]" % self.reprify(expr, ", ")
++    def _print_set(self, expr):
++        return "{%s}" % self.reprify(expr, ", ")
++
++    def _print_dict(self, expr):
++        items = []
++        for key, value in expr.items():
++            items.append("%s: %s" % (self._print(key), self._print(value)))
++        return "{%s}" % ", ".join(items)
++
+ 
+     def _print_MatrixBase(self, expr):
+         # special case for some empty matrices
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..b787a7fcd8
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,25 @@
++from sympy import srepr, Symbol, Integer
++from sympy.abc import x, y
++
++print("=== Testing edge cases ===")
++
++print("\nEmpty set:")
++print(srepr(set()))
++
++print("\nEmpty dict:")
++print(srepr({}))
++
++print("\nSet with one element:")
++print(srepr({x}))
++
++print("\nDict with one key-value pair:")
++print(srepr({x: y}))
++
++print("\nNested structures:")
++print(srepr([{x, y}, {x: y}, (x, y)]))
++
++print("\nDict with different types:")
++print(srepr({x: 42, y: Integer(1)}))
++
++print("\nSet with different types:")
++print(srepr({x, Integer(1)}))

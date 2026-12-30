@@ -1,0 +1,284 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..d32a567ac1
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,72 @@
++import sympy as sp
++from sympy import I, S
++
++print("=== Comprehensive Test Suite ===")
++
++# Test 1: Original issue - should work now
++print("\n1. Testing original issue:")
++try:
++    with sp.evaluate(False):
++        result = sp.S('Point2D(Integer(1),Integer(2))')
++    print("✓ Original issue fixed:", result)
++except Exception as e:
++    print("✗ Original issue still exists:", e)
++
++# Test 2: Normal evaluation should still work
++print("\n2. Testing normal evaluation:")
++try:
++    result1 = sp.S('Point2D(Integer(1),Integer(2))')
++    result2 = sp.S('Point2D(Integer(1),Integer(2))', evaluate=False)
++    print("✓ Normal evaluation works:", result1)
++    print("✓ evaluate=False parameter works:", result2)
++except Exception as e:
++    print("✗ Normal evaluation broken:", e)
++
++# Test 3: Should still reject actual imaginary coordinates
++print("\n3. Testing imaginary coordinate detection:")
++test_cases = [
++    ('Point2D(1, I)', "with I"),
++    ('Point2D(I, 2)', "with I in first coord"),
++    ('Point2D(1+I, 2)', "with complex number"),
++]
++
++for test_case, description in test_cases:
++    try:
++        with sp.evaluate(False):
++            result = sp.S(test_case)
++        print(f"✗ Failed to reject {description}: {result}")
++    except ValueError as e:
++        if "Imaginary coordinates are not permitted" in str(e):
++            print(f"✓ Correctly rejected {description}")
++        else:
++            print(f"✗ Wrong error for {description}: {e}")
++    except Exception as e:
++        print(f"✗ Unexpected error for {description}: {e}")
++
++# Test 4: Test with different coordinate types
++print("\n4. Testing different coordinate types:")
++coord_tests = [
++    ('Point2D(0, 0)', "zeros"),
++    ('Point2D(1.5, 2.5)', "floats"),
++    ('Point2D(Rational(1,2), Rational(3,4))', "rationals"),
++    ('Point2D(pi, E)', "symbols"),
++]
++
++for test_case, description in coord_tests:
++    try:
++        with sp.evaluate(False):
++            result = sp.S(test_case)
++        print(f"✓ {description} work: {result}")
++    except Exception as e:
++        print(f"✗ {description} failed: {e}")
++
++# Test 5: Test 3D points
++print("\n5. Testing 3D points:")
++try:
++    with sp.evaluate(False):
++        result3d = sp.S('Point3D(Integer(1),Integer(2),Integer(3))')
++    print("✓ 3D points work:", result3d)
++except Exception as e:
++    print("✗ 3D points failed:", e)
++
++print("\n=== All tests completed ===")
+diff --git a/debug_issue.py b/debug_issue.py
+new file mode 100644
+index 0000000000..be07c14309
+--- /dev/null
++++ b/debug_issue.py
+@@ -0,0 +1,42 @@
++import sympy as sp
++from sympy import im, S
++
++print("=== Debugging the coordinate evaluation issue ===")
++
++# Test what happens with Integer expressions
++print("\n1. Testing Integer expressions:")
++coord1 = sp.S('Integer(1)')
++coord2 = sp.S('Integer(2)')
++print(f"coord1 = {coord1}, type = {type(coord1)}")
++print(f"coord2 = {coord2}, type = {type(coord2)}")
++print(f"im(coord1) = {im(coord1)}")
++print(f"im(coord2) = {im(coord2)}")
++
++# Test with evaluate=False parameter
++print("\n2. Testing with evaluate=False parameter:")
++coord1_eval_false = sp.S('Integer(1)', evaluate=False)
++coord2_eval_false = sp.S('Integer(2)', evaluate=False)
++print(f"coord1_eval_false = {coord1_eval_false}, type = {type(coord1_eval_false)}")
++print(f"coord2_eval_false = {coord2_eval_false}, type = {type(coord2_eval_false)}")
++print(f"im(coord1_eval_false) = {im(coord1_eval_false)}")
++print(f"im(coord2_eval_false) = {im(coord2_eval_false)}")
++
++# Test with evaluate(False) context
++print("\n3. Testing with evaluate(False) context:")
++with sp.evaluate(False):
++    coord1_context = sp.S('Integer(1)')
++    coord2_context = sp.S('Integer(2)')
++    print(f"coord1_context = {coord1_context}, type = {type(coord1_context)}")
++    print(f"coord2_context = {coord2_context}, type = {type(coord2_context)}")
++    print(f"im(coord1_context) = {im(coord1_context)}")
++    print(f"im(coord2_context) = {im(coord2_context)}")
++    
++    # Test the actual condition that fails
++    coords = [coord1_context, coord2_context]
++    print(f"\nTesting the failing condition:")
++    print(f"coords = {coords}")
++    print(f"any(a.is_number and im(a) for a in coords) = {any(a.is_number and im(a) for a in coords)}")
++    
++    # Let's check each coordinate individually
++    for i, a in enumerate(coords):
++        print(f"coord[{i}]: a.is_number = {a.is_number}, im(a) = {im(a)}")
+diff --git a/focused_test.py b/focused_test.py
+new file mode 100644
+index 0000000000..c8d3dfb739
+--- /dev/null
++++ b/focused_test.py
+@@ -0,0 +1,50 @@
++import sympy as sp
++from sympy import I
++
++print("=== Focused Test for the Fix ===")
++
++# Test the exact scenario from the PR
++print("\n1. PR scenario - should work:")
++try:
++    with sp.evaluate(False):
++        result = sp.S('Point2D(Integer(1),Integer(2))')
++    print("✓ PR scenario works:", result)
++except Exception as e:
++    print("✗ PR scenario fails:", e)
++
++# Test that imaginary coordinates are still caught
++print("\n2. Imaginary coordinates should still be rejected:")
++try:
++    with sp.evaluate(False):
++        result = sp.S('Point2D(1, I)')
++    print("✗ Failed to reject imaginary coordinates:", result)
++except ValueError as e:
++    if "Imaginary coordinates are not permitted" in str(e):
++        print("✓ Correctly rejects imaginary coordinates")
++    else:
++        print("✗ Wrong error message:", e)
++except Exception as e:
++    print("✗ Unexpected error:", e)
++
++# Test that normal functionality is preserved
++print("\n3. Normal functionality preserved:")
++try:
++    # Without evaluate context
++    result1 = sp.Point2D(1, 2)
++    print("✓ Normal Point2D creation works:", result1)
++    
++    # With evaluate=False parameter
++    result2 = sp.Point2D(1, 2, evaluate=False)
++    print("✓ evaluate=False parameter works:", result2)
++    
++    # With string parsing without context
++    result3 = sp.S('Point2D(1, 2)')
++    print("✓ String parsing works:", result3)
++    
++    # With string parsing with evaluate=False parameter
++    result4 = sp.S('Point2D(1, 2)', evaluate=False)
++    print("✓ String parsing with evaluate=False works:", result4)
++except Exception as e:
++    print("✗ Normal functionality broken:", e)
++
++print("\n=== Focused test completed ===")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..5c822ffae0
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,23 @@
++import sympy as sp
++
++print("Testing without evaluate(False):")
++try:
++    result1 = sp.S('Point2D(Integer(1),Integer(2))')
++    print("Success:", result1)
++except Exception as e:
++    print("Error:", e)
++
++print("\nTesting with evaluate=False parameter:")
++try:
++    result2 = sp.S('Point2D(Integer(1),Integer(2))', evaluate=False)
++    print("Success:", result2)
++except Exception as e:
++    print("Error:", e)
++
++print("\nTesting with evaluate(False) context:")
++try:
++    with sp.evaluate(False):
++        result3 = sp.S('Point2D(Integer(1),Integer(2))')
++    print("Success:", result3)
++except Exception as e:
++    print("Error:", e)
+diff --git a/sympy/geometry/point.py b/sympy/geometry/point.py
+index 73c20334d0..59f6f62c53 100644
+--- a/sympy/geometry/point.py
++++ b/sympy/geometry/point.py
+@@ -152,7 +152,7 @@ def __new__(cls, *args, **kwargs):
+                         'warn' or 'ignore'.'''))
+         if any(coords[dim:]):
+             raise ValueError('Nonzero coordinates cannot be removed.')
+-        if any(a.is_number and im(a) for a in coords):
++        if any(a.is_number and im(a).simplify() for a in coords):
+             raise ValueError('Imaginary coordinates are not permitted.')
+         if not all(isinstance(a, Expr) for a in coords):
+             raise TypeError('Coordinates must be valid SymPy expressions.')
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..2979f1a50e
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,54 @@
++import sympy as sp
++from sympy import im, S
++
++# Test the current problematic behavior
++print("=== Current problematic behavior ===")
++with sp.evaluate(False):
++    coords = [sp.S('Integer(1)'), sp.S('Integer(2)')]
++    print(f"coords = {coords}")
++    print(f"Current condition: any(a.is_number and im(a) for a in coords) = {any(a.is_number and im(a) for a in coords)}")
++    
++    # Test potential fixes
++    print(f"\n=== Testing potential fixes ===")
++    
++    # Fix 1: Use bool(im(a)) to force evaluation
++    try:
++        result1 = any(a.is_number and bool(im(a)) for a in coords)
++        print(f"Fix 1 (bool(im(a))): {result1}")
++    except Exception as e:
++        print(f"Fix 1 failed: {e}")
++    
++    # Fix 2: Use im(a).evalf() to force evaluation
++    try:
++        result2 = any(a.is_number and im(a).evalf() for a in coords)
++        print(f"Fix 2 (im(a).evalf()): {result2}")
++    except Exception as e:
++        print(f"Fix 2 failed: {e}")
++    
++    # Fix 3: Use im(a).simplify() to force evaluation
++    try:
++        result3 = any(a.is_number and im(a).simplify() for a in coords)
++        print(f"Fix 3 (im(a).simplify()): {result3}")
++    except Exception as e:
++        print(f"Fix 3 failed: {e}")
++    
++    # Fix 4: Use im(a).doit() to force evaluation
++    try:
++        result4 = any(a.is_number and im(a).doit() for a in coords)
++        print(f"Fix 4 (im(a).doit()): {result4}")
++    except Exception as e:
++        print(f"Fix 4 failed: {e}")
++    
++    # Fix 5: Use sp.simplify(im(a)) to force evaluation
++    try:
++        result5 = any(a.is_number and sp.simplify(im(a)) for a in coords)
++        print(f"Fix 5 (sp.simplify(im(a))): {result5}")
++    except Exception as e:
++        print(f"Fix 5 failed: {e}")
++    
++    # Fix 6: Use im(a) != 0 to force evaluation
++    try:
++        result6 = any(a.is_number and im(a) != 0 for a in coords)
++        print(f"Fix 6 (im(a) != 0): {result6}")
++    except Exception as e:
++        print(f"Fix 6 failed: {e}")

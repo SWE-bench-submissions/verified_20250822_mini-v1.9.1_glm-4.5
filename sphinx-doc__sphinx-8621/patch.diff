@@ -1,0 +1,290 @@
+diff --git a/setup.py b/setup.py
+index 8d40de1a8..03f325278 100644
+--- a/setup.py
++++ b/setup.py
+@@ -15,22 +15,22 @@ if sys.version_info < (3, 5):
+     sys.exit(1)
+ 
+ install_requires = [
+-    'sphinxcontrib-applehelp',
+-    'sphinxcontrib-devhelp',
++    'sphinxcontrib-applehelp<=1.0.7',
++    'sphinxcontrib-devhelp<=1.0.5',
+     'sphinxcontrib-jsmath',
+-    'sphinxcontrib-htmlhelp',
+-    'sphinxcontrib-serializinghtml',
+-    'sphinxcontrib-qthelp',
+-    'Jinja2>=2.3',
++    'sphinxcontrib-htmlhelp<=2.0.4',
++    'sphinxcontrib-serializinghtml<=1.1.9',
++    'sphinxcontrib-qthelp<=1.0.6',
++    'Jinja2<3.0',
+     'Pygments>=2.0',
+     'docutils>=0.12',
+     'snowballstemmer>=1.1',
+     'babel>=1.3',
+-    'alabaster>=0.7,<0.8',
++    'alabaster>=0.7,<0.7.12',
+     'imagesize',
+     'requests>=2.5.0',
+     'setuptools',
+-    'packaging',
++    'packaging', 'markupsafe<=2.0.1',
+ ]
+ 
+ extras_require = {
+diff --git a/sphinx/builders/html/transforms.py b/sphinx/builders/html/transforms.py
+index c91da57e9..292eff325 100644
+--- a/sphinx/builders/html/transforms.py
++++ b/sphinx/builders/html/transforms.py
+@@ -42,21 +42,96 @@ class KeyboardTransform(SphinxPostTransform):
+     def run(self, **kwargs: Any) -> None:
+         matcher = NodeMatcher(nodes.literal, classes=["kbd"])
+         for node in self.document.traverse(matcher):  # type: nodes.literal
+-            parts = self.pattern.split(node[-1].astext())
++            text = node[-1].astext()
++            
++            # Don't process if the text is just a single separator character
++            if text in ["-", "+", "^"]:
++                continue
++            
++            parts = self.pattern.split(text)
+             if len(parts) == 1:
+                 continue
+ 
++            # First pass: identify which parts are actual keystrokes
++            # A separator character is a keystroke if it's not between two other keystrokes
++            keystroke_parts = []
++            for i, part in enumerate(parts):
++                if not part:  # Skip empty parts
++                    continue
++                
++                if part not in ["-", "+", "^"] and not part.isspace():
++                    # This is definitely a keystroke
++                    keystroke_parts.append(i)
++                else:
++                    # This is a separator character, check if it should be a keystroke
++                    # It's a keystroke if it's not between two other keystrokes
++                    left_has_keystroke = False
++                    right_has_keystroke = False
++                    
++                    # Look for keystroke to the left (skip empty parts)
++                    for j in range(i - 1, -1, -1):
++                        if parts[j] and parts[j] not in ["-", "+", "^"] and not parts[j].isspace():
++                            left_has_keystroke = True
++                            break
++                    
++                    # Look for keystroke to the right (skip empty parts)
++                    for j in range(i + 1, len(parts)):
++                        if parts[j] and parts[j] not in ["-", "+", "^"] and not parts[j].isspace():
++                            right_has_keystroke = True
++                            break
++                    
++                    # If it's not between two keystrokes, treat it as a keystroke
++                    if not (left_has_keystroke and right_has_keystroke):
++                        keystroke_parts.append(i)
++            
++            # Second pass: identify valid separators
++            separator_parts = []
++            for i, part in enumerate(parts):
++                if not part:  # Skip empty parts
++                    continue
++                
++                if part in ["-", "+", "^"] or part.isspace():
++                    # Check if this separator is between two keystrokes
++                    left_has_keystroke = False
++                    right_has_keystroke = False
++                    
++                    # Look for keystroke to the left
++                    for j in range(i - 1, -1, -1):
++                        if j in keystroke_parts:
++                            left_has_keystroke = True
++                            break
++                    
++                    # Look for keystroke to the right
++                    for j in range(i + 1, len(parts)):
++                        if j in keystroke_parts:
++                            right_has_keystroke = True
++                            break
++                    
++                    if left_has_keystroke and right_has_keystroke:
++                        separator_parts.append(i)
++            
++            # If we have no valid separators, don't transform
++            if not separator_parts:
++                continue
++            
++            # Build the result
++            result = []
++            for i, part in enumerate(parts):
++                if not part:  # Skip empty parts
++                    continue
++                
++                if i in separator_parts:
++                    result.append(("sep", part))
++                elif i in keystroke_parts:
++                    result.append(("key", part))
++            
++            # Rebuild the node
+             node.pop()
+-            while parts:
+-                key = parts.pop(0)
+-                node += nodes.literal('', key, classes=["kbd"])
+-
+-                try:
+-                    # key separator (ex. -, +, ^)
+-                    sep = parts.pop(0)
+-                    node += nodes.Text(sep)
+-                except IndexError:
+-                    pass
++            for item_type, item_content in result:
++                if item_type == "sep":
++                    node += nodes.Text(item_content)
++                else:
++                    node += nodes.literal("", item_content, classes=["kbd"])
+ 
+ 
+ def setup(app: Sphinx) -> Dict[str, Any]:
+diff --git a/sphinx/builders/html/transforms.py.backup b/sphinx/builders/html/transforms.py.backup
+new file mode 100644
+index 000000000..c91da57e9
+--- /dev/null
++++ b/sphinx/builders/html/transforms.py.backup
+@@ -0,0 +1,69 @@
++"""
++    sphinx.builders.html.transforms
++    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
++
++    Transforms for HTML builder.
++
++    :copyright: Copyright 2007-2020 by the Sphinx team, see AUTHORS.
++    :license: BSD, see LICENSE for details.
++"""
++
++import re
++from typing import Any, Dict
++
++from docutils import nodes
++
++from sphinx.application import Sphinx
++from sphinx.transforms.post_transforms import SphinxPostTransform
++from sphinx.util.nodes import NodeMatcher
++
++
++class KeyboardTransform(SphinxPostTransform):
++    """Transform :kbd: role to more detailed form.
++
++    Before::
++
++        <literal class="kbd">
++            Control-x
++
++    After::
++
++        <literal class="kbd">
++            <literal class="kbd">
++                Control
++            -
++            <literal class="kbd">
++                x
++    """
++    default_priority = 400
++    builders = ('html',)
++    pattern = re.compile(r'(-|\+|\^|\s+)')
++
++    def run(self, **kwargs: Any) -> None:
++        matcher = NodeMatcher(nodes.literal, classes=["kbd"])
++        for node in self.document.traverse(matcher):  # type: nodes.literal
++            parts = self.pattern.split(node[-1].astext())
++            if len(parts) == 1:
++                continue
++
++            node.pop()
++            while parts:
++                key = parts.pop(0)
++                node += nodes.literal('', key, classes=["kbd"])
++
++                try:
++                    # key separator (ex. -, +, ^)
++                    sep = parts.pop(0)
++                    node += nodes.Text(sep)
++                except IndexError:
++                    pass
++
++
++def setup(app: Sphinx) -> Dict[str, Any]:
++    app.add_post_transform(KeyboardTransform)
++
++    return {
++        'version': 'builtin',
++        'parallel_read_safe': True,
++        'parallel_write_safe': True,
++    }
+diff --git a/test_kbd_issue.py b/test_kbd_issue.py
+new file mode 100644
+index 000000000..42d62360e
+--- /dev/null
++++ b/test_kbd_issue.py
+@@ -0,0 +1,49 @@
++#!/usr/bin/env python3
++"""Test script to reproduce the kbd role issue."""
++
++from docutils import nodes
++from docutils.parsers.rst import Parser
++from docutils.utils import new_document
++from sphinx.builders.html.transforms import KeyboardTransform
++from sphinx.application import Sphinx
++from sphinx.util.docutils import docutils_namespace
++from sphinx.util.nodes import NodeMatcher
++
++def test_kbd_role():
++    """Test the kbd role transformation."""
++    
++    # Create a simple document with kbd roles
++    test_cases = [
++        ":kbd:`-`",
++        ":kbd:`+`", 
++        ":kbd:`Shift-+`"
++    ]
++    
++    for test_case in test_cases:
++        print(f"\nTesting: {test_case}")
++        
++        # Parse the RST
++        parser = Parser()
++        document = new_document('<test>')
++        parser.parse(test_case, document)
++        
++        # Apply the KeyboardTransform
++        transform = KeyboardTransform(document)
++        transform.run()
++        
++        # Find kbd nodes
++        matcher = NodeMatcher(nodes.literal, classes=["kbd"])
++        kbd_nodes = list(document.traverse(matcher))
++        
++        # Print the HTML-like representation
++        for node in kbd_nodes:
++            print(f"  Result: {node.astext()}")
++            print(f"  Children: {len(node.children)}")
++            for i, child in enumerate(node.children):
++                if hasattr(child, 'astext'):
++                    print(f"    Child {i}: '{child.astext()}' (type: {type(child).__name__})")
++                else:
++                    print(f"    Child {i}: '{child}' (type: {type(child).__name__})")
++
++if __name__ == "__main__":
++    test_kbd_role()
+diff --git a/tox.ini b/tox.ini
+index 21a0faec3..be1a9127e 100644
+--- a/tox.ini
++++ b/tox.ini
+@@ -28,7 +28,7 @@ setenv =
+     PYTHONWARNINGS = all,ignore::ImportWarning:importlib._bootstrap_external,ignore::DeprecationWarning:site,ignore::DeprecationWarning:distutils,ignore::DeprecationWarning:pip._vendor.packaging.version
+     PYTEST_ADDOPTS = {env:PYTEST_ADDOPTS:} --color yes
+ commands=
+-    python -X dev -m pytest --durations 25 {posargs}
++    python -X dev -m pytest -rA --durations 25 {posargs}
+ 
+ [testenv:flake8]
+ basepython = python3

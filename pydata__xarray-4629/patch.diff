@@ -1,0 +1,107 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 00000000..f171a005
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,61 @@
++import xarray as xr
++
++def test_override_bug_fix():
++    """Test that the override bug is fixed"""
++    print("=== Testing override bug fix ===")
++    
++    # Test basic case
++    xds1 = xr.Dataset(attrs={'a': 'b'})
++    xds2 = xr.Dataset(attrs={'a': 'c'})
++    xds3 = xr.merge([xds1, xds2], combine_attrs='override')
++    
++    original_xds1_a = xds1.attrs['a']
++    xds3.attrs['a'] = 'd'
++    
++    assert xds1.attrs['a'] == original_xds1_a, f"Expected xds1.a to remain {original_xds1_a}, got {xds1.attrs['a']}"
++    assert xds3.attrs['a'] == 'd', f"Expected xds3.a to be 'd', got {xds3.attrs['a']}"
++    print("✓ Basic override test passed")
++
++def test_other_combine_attrs():
++    """Test that other combine_attrs modes still work"""
++    print("\n=== Testing other combine_attrs modes ===")
++    
++    # Test drop
++    xds1 = xr.Dataset(attrs={'a': 'b'})
++    xds2 = xr.Dataset(attrs={'a': 'c'})
++    xds3 = xr.merge([xds1, xds2], combine_attrs='drop')
++    
++    assert xds3.attrs == {}, f"Expected empty attrs for drop mode, got {xds3.attrs}"
++    print("✓ Drop mode test passed")
++    
++    # Test no_conflicts
++    xds1 = xr.Dataset(attrs={'a': 'b', 'x': '1'})
++    xds2 = xr.Dataset(attrs={'a': 'b', 'y': '2'})
++    xds3 = xr.merge([xds1, xds2], combine_attrs='no_conflicts')
++    
++    expected = {'a': 'b', 'x': '1', 'y': '2'}
++    assert xds3.attrs == expected, f"Expected {expected}, got {xds3.attrs}"
++    print("✓ No conflicts mode test passed")
++
++def test_multiple_attributes():
++    """Test with multiple attributes"""
++    print("\n=== Testing multiple attributes ===")
++    
++    xds1 = xr.Dataset(attrs={'a': 'b', 'x': 1, 'y': [1, 2, 3]})
++    xds2 = xr.Dataset(attrs={'a': 'c', 'z': 'new'})
++    xds3 = xr.merge([xds1, xds2], combine_attrs='override')
++    
++    # Modify multiple attributes in xds3
++    xds3.attrs['a'] = 'modified'
++    xds3.attrs['x'] = 99
++    
++    # Check that xds1 was not affected
++    assert xds1.attrs['a'] == 'b', f"Expected 'b', got {xds1.attrs['a']}"
++    assert xds1.attrs['x'] == 1, f"Expected 1, got {xds1.attrs['x']}"
++    print("✓ Multiple attributes test passed")
++
++if __name__ == "__main__":
++    test_override_bug_fix()
++    test_other_combine_attrs()
++    test_multiple_attributes()
++    print("\n🎉 All tests passed!")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..2ebc6b07
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,21 @@
++import xarray as xr
++
++# Create two datasets with attributes
++xds1 = xr.Dataset(attrs={'a': 'b'})
++xds2 = xr.Dataset(attrs={'a': 'c'})
++
++print(f"Before merge: a1: {xds1.attrs['a']}, a2: {xds2.attrs['a']}")
++
++# Merge with combine_attrs='override'
++xds3 = xr.merge([xds1, xds2], combine_attrs='override')
++print(f"After merge: a1: {xds1.attrs['a']}, a2: {xds2.attrs['a']}, a3: {xds3.attrs['a']}")
++
++# Modify the merged object's attributes
++xds3.attrs['a'] = 'd'
++print(f"After modifying xds3: a1: {xds1.attrs['a']}, a2: {xds2.attrs['a']}, a3: {xds3.attrs['a']}")
++
++# Check if xds1 was affected (this is the bug)
++if xds1.attrs['a'] == 'd':
++    print("BUG: xds1 was modified when changing xds3!")
++else:
++    print("No bug detected")
+diff --git a/xarray/core/merge.py b/xarray/core/merge.py
+index ca4e29b6..dff00804 100644
+--- a/xarray/core/merge.py
++++ b/xarray/core/merge.py
+@@ -501,7 +501,7 @@ def merge_attrs(variable_attrs, combine_attrs):
+     if combine_attrs == "drop":
+         return {}
+     elif combine_attrs == "override":
+-        return variable_attrs[0]
++        return dict(variable_attrs[0])
+     elif combine_attrs == "no_conflicts":
+         result = dict(variable_attrs[0])
+         for attrs in variable_attrs[1:]:

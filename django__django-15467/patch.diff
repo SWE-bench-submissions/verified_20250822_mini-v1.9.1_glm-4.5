@@ -1,0 +1,192 @@
+diff --git a/django/contrib/admin/options.py b/django/contrib/admin/options.py
+index 64be087bf1..6d4f2865ab 100644
+--- a/django/contrib/admin/options.py
++++ b/django/contrib/admin/options.py
+@@ -269,7 +269,7 @@ class BaseModelAdmin(metaclass=forms.MediaDefiningClass):
+                         "class": get_ul_class(self.radio_fields[db_field.name]),
+                     }
+                 )
+-                kwargs["empty_label"] = _("None") if db_field.blank else None
++                kwargs["empty_label"] = (kwargs.get("empty_label") or _("None")) if db_field.blank else None
+ 
+         if "queryset" not in kwargs:
+             queryset = self.get_field_queryset(db, db_field, request)
+diff --git a/test_radio_fields_edge_cases.py b/test_radio_fields_edge_cases.py
+new file mode 100644
+index 0000000000..f4fcb49daf
+--- /dev/null
++++ b/test_radio_fields_edge_cases.py
+@@ -0,0 +1,102 @@
++import os
++import sys
++import django
++from django.conf import settings
++from django.test import RequestFactory
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++            'django.contrib.admin',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.contrib import admin
++from django.db import models
++from django.utils.translation import gettext_lazy as _
++
++# Create test models
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    
++    class Meta:
++        app_label = 'test'
++
++class RelatedModelDefault(models.Model):
++    test_model = models.ForeignKey(TestModel, on_delete=models.CASCADE, blank=True, null=True)
++    
++    class Meta:
++        app_label = 'test'
++
++class RelatedModelCustom(models.Model):
++    test_model = models.ForeignKey(TestModel, on_delete=models.CASCADE, blank=True, null=True)
++    
++    class Meta:
++        app_label = 'test'
++
++class RelatedModelNoBlank(models.Model):
++    test_model = models.ForeignKey(TestModel, on_delete=models.CASCADE, blank=False, null=False)
++    
++    class Meta:
++        app_label = 'test'
++
++# Test case 1: ModelAdmin without custom empty_label (should use default)
++class TestModelAdminDefault(admin.ModelAdmin):
++    radio_fields = {'test_model': admin.HORIZONTAL}
++
++# Test case 2: ModelAdmin with custom empty_label (should preserve it)
++class TestModelAdminCustom(admin.ModelAdmin):
++    radio_fields = {'test_model': admin.HORIZONTAL}
++    
++    def formfield_for_foreignkey(self, db_field, request, *args, **kwargs):
++        if db_field.name == 'test_model':
++            kwargs['empty_label'] = "CUSTOM EMPTY LABEL"
++        return super().formfield_for_foreignkey(db_field, request, *args, **kwargs)
++
++# Test case 3: ModelAdmin with non-blank field (should have no empty_label)
++class TestModelAdminNoBlank(admin.ModelAdmin):
++    radio_fields = {'test_model': admin.HORIZONTAL}
++
++# Register models
++admin.site.register(TestModel)
++admin.site.register(RelatedModelDefault, TestModelAdminDefault)
++admin.site.register(RelatedModelCustom, TestModelAdminCustom)
++admin.site.register(RelatedModelNoBlank, TestModelAdminNoBlank)
++
++# Test cases
++factory = RequestFactory()
++request = factory.get('/')
++
++print("=== Test Case 1: Default empty_label ===")
++model_admin1 = TestModelAdminDefault(RelatedModelDefault, admin.site)
++formfield1 = model_admin1.formfield_for_foreignkey(RelatedModelDefault._meta.get_field('test_model'), request)
++print(f"Empty label value: {formfield1.empty_label}")
++print(f"Expected: None (default)")
++print(f"Test passed: {formfield1.empty_label == _('None')}")
++
++print("\n=== Test Case 2: Custom empty_label ===")
++model_admin2 = TestModelAdminCustom(RelatedModelCustom, admin.site)
++formfield2 = model_admin2.formfield_for_foreignkey(RelatedModelCustom._meta.get_field('test_model'), request)
++print(f"Empty label value: {formfield2.empty_label}")
++print(f"Expected: CUSTOM EMPTY LABEL")
++print(f"Test passed: {formfield2.empty_label == 'CUSTOM EMPTY LABEL'}")
++
++print("\n=== Test Case 3: Non-blank field ===")
++model_admin3 = TestModelAdminNoBlank(RelatedModelNoBlank, admin.site)
++formfield3 = model_admin3.formfield_for_foreignkey(RelatedModelNoBlank._meta.get_field('test_model'), request)
++print(f"Empty label value: {formfield3.empty_label}")
++print(f"Expected: None (no empty label for non-blank fields)")
++print(f"Test passed: {formfield3.empty_label is None}")
+diff --git a/test_radio_fields_fix.py b/test_radio_fields_fix.py
+new file mode 100644
+index 0000000000..ff6d7125f3
+--- /dev/null
++++ b/test_radio_fields_fix.py
+@@ -0,0 +1,65 @@
++import os
++import sys
++import django
++from django.conf import settings
++from django.test import RequestFactory
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++            'django.contrib.admin',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.contrib import admin
++from django.db import models
++
++# Create test models
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    
++    class Meta:
++        app_label = 'test'
++
++class RelatedModel(models.Model):
++    test_model = models.ForeignKey(TestModel, on_delete=models.CASCADE, blank=True, null=True)
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a custom ModelAdmin that sets empty_label
++class TestModelAdmin(admin.ModelAdmin):
++    radio_fields = {'test_model': admin.HORIZONTAL}
++    
++    def formfield_for_foreignkey(self, db_field, request, *args, **kwargs):
++        if db_field.name == 'test_model':
++            kwargs['empty_label'] = "I WANT TO SET MY OWN EMPTY LABEL"
++        return super().formfield_for_foreignkey(db_field, request, *args, **kwargs)
++
++# Test the fix
++admin.site.register(TestModel)
++admin.site.register(RelatedModel, TestModelAdmin)
++
++# Get the form field and check if our custom empty_label is preserved
++model_admin = TestModelAdmin(RelatedModel, admin.site)
++factory = RequestFactory()
++request = factory.get('/')
++
++formfield = model_admin.formfield_for_foreignkey(RelatedModel._meta.get_field('test_model'), request)
++
++print(f"Empty label value: {formfield.empty_label}")
++print(f"Expected: I WANT TO SET MY OWN EMPTY LABEL")
++print(f"Test passed: {formfield.empty_label == 'I WANT TO SET MY OWN EMPTY LABEL'}")

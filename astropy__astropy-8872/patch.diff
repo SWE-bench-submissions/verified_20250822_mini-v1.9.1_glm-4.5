@@ -1,0 +1,79 @@
+diff --git a/astropy/units/quantity.py b/astropy/units/quantity.py
+index ded609cbe9..f344b9f936 100644
+--- a/astropy/units/quantity.py
++++ b/astropy/units/quantity.py
+@@ -377,8 +377,7 @@ class Quantity(np.ndarray, metaclass=InheritDocstrings):
+                             "Numpy numeric type.")
+ 
+         # by default, cast any integer, boolean, etc., to float
+-        if dtype is None and (not (np.can_cast(np.float32, value.dtype)
+-                                   or value.dtype.fields)
++        if dtype is None and (not (value.dtype.kind in {"f", "c"} or value.dtype.fields)
+                               or value.dtype.kind == 'O'):
+             value = value.astype(float)
+ 
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..9b0b779659
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,35 @@
++import numpy as np
++import astropy.units as u
++
++print("=== Testing float types preservation ===")
++float_types = [np.float16, np.float32, np.float64]
++if hasattr(np, 'float128'):
++    float_types.append(np.float128)
++
++for float_type in float_types:
++    result = (float_type(1) * u.km)
++    print(f"{float_type.__name__}: {result.dtype}")
++
++print("\n=== Testing integer types get converted to float ===")
++int_types = [np.int8, np.int16, np.int32, np.int64, np.uint8, np.uint16, np.uint32, np.uint64]
++for int_type in int_types:
++    result = (int_type(1) * u.km)
++    print(f"{int_type.__name__}: {result.dtype}")
++
++print("\n=== Testing boolean gets converted to float ===")
++result = (True * u.km)
++print(f"boolean: {result.dtype}")
++
++print("\n=== Testing other edge cases ===")
++# Test with arrays
++arr_f16 = np.array([1.0, 2.0, 3.0], dtype=np.float16)
++result = arr_f16 * u.km
++print(f"float16 array: {result.dtype}")
++
++# Test with explicit dtype
++result = u.Quantity(np.float16(1), unit=u.km)
++print(f"Quantity constructor: {result.dtype}")
++
++# Test with copy=False
++result = u.Quantity(np.float16(1), unit=u.km, copy=False)
++print(f"Quantity constructor copy=False: {result.dtype}")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..3947af5a87
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,18 @@
++import numpy as np
++import astropy.units as u
++
++print("Testing float16 behavior:")
++print(f"np.float16(1) = {np.float16(1)}")
++print(f"(np.float16(1) * u.km) = {np.float16(1) * u.km}")
++print(f"(np.float16(1) * u.km).dtype = {(np.float16(1) * u.km).dtype}")
++
++print("\nTesting other float types for comparison:")
++print(f"(np.float32(1) * u.km).dtype = {(np.float32(1) * u.km).dtype}")
++print(f"(np.float64(1) * u.km).dtype = {(np.float64(1) * u.km).dtype}")
++print(f"(np.float128(1) * u.km).dtype = {(np.float128(1) * u.km).dtype}")
++
++print("\nTesting can_cast behavior:")
++print(f"np.can_cast(np.float32, np.float16) = {np.can_cast(np.float32, np.float16)}")
++print(f"np.can_cast(np.float32, np.float32) = {np.can_cast(np.float32, np.float32)}")
++print(f"np.can_cast(np.float32, np.float64) = {np.can_cast(np.float32, np.float64)}")
++print(f"np.can_cast(np.float32, np.float128) = {np.can_cast(np.float32, np.float128)}")

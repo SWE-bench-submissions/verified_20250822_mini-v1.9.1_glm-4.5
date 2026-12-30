@@ -1,0 +1,210 @@
+diff --git a/edge_case_test.py b/edge_case_test.py
+new file mode 100644
+index 0000000000..791c73247b
+--- /dev/null
++++ b/edge_case_test.py
+@@ -0,0 +1,35 @@
++from sympy import Symbol, Contains, Reals, FiniteSet, Interval, S
++
++x = Symbol('x')
++y = Symbol('y')
++
++print("Testing edge cases:")
++
++# Test with different types of sets
++test_sets = [
++    Reals,
++    FiniteSet(1, 2, 3),
++    Interval(0, 1),
++    Interval.open(0, 1),
++    S.Integers,
++    S.Naturals,
++    S.EmptySet
++]
++
++for s in test_sets:
++    try:
++        result = Contains(x, s).as_set()
++        print(f"Contains(x, {s}).as_set() = {result}")
++        print(f"  Type: {type(result)}")
++        print(f"  Has as_relational: {hasattr(result, 'as_relational')}")
++    except Exception as e:
++        print(f"ERROR with {s}: {e}")
++    print()
++
++# Test multivariate case (should still work)
++try:
++    result = Contains(x, FiniteSet(y)).as_set()
++    print(f"Contains(x, FiniteSet(y)).as_set() = {result}")
++    print("Multivariate case works!")
++except Exception as e:
++    print(f"Multivariate error: {e}")
+diff --git a/fix_contains.py b/fix_contains.py
+new file mode 100644
+index 0000000000..f3e9e3ef7f
+--- /dev/null
++++ b/fix_contains.py
+@@ -0,0 +1,17 @@
++from sympy import Symbol, Contains, Reals, FiniteSet, Piecewise
++
++# Test current behavior
++x = Symbol('x')
++y = Symbol('y')
++
++print("Current behavior:")
++try:
++    result = Contains(x, Reals).as_set()
++    print(f"Contains(x, Reals).as_set() = {result}")
++except Exception as e:
++    print(f"Error: {e}")
++
++# Test what the behavior should be
++print("\nExpected behavior:")
++print("Contains(x, Reals).as_set() should return Reals")
++print("Contains(x, FiniteSet(1, 2, 3)).as_set() should return FiniteSet(1, 2, 3)")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..b152950cad
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,17 @@
++from sympy import Symbol, Contains, Reals, Piecewise
++
++x = Symbol('x')
++print("Testing Contains.as_set():")
++try:
++    result = Contains(x, Reals).as_set()
++    print(f"Contains(x, Reals).as_set() = {result}")
++    print(f"Type: {type(result)}")
++except Exception as e:
++    print(f"Error: {e}")
++
++print("\nTesting Piecewise with Contains:")
++try:
++    result = Piecewise((6, Contains(x, Reals)), (7, True))
++    print(f"Piecewise result: {result}")
++except Exception as e:
++    print(f"Error: {e}")
+diff --git a/sympy/sets/contains.py b/sympy/sets/contains.py
+index b2d4268d12..50190e913b 100644
+--- a/sympy/sets/contains.py
++++ b/sympy/sets/contains.py
+@@ -45,4 +45,20 @@ def binary_symbols(self):
+             isinstance(i, (Eq, Ne))])
+ 
+     def as_set(self):
+-        raise NotImplementedError()
++        """
++        Return the set that represents this Contains expression.
++        
++        For Contains(x, S), this returns S, since S is the set
++        of values for which x is contained in S.
++        
++        Examples
++        ========
++        
++        >>> from sympy import Symbol, Contains, Reals, FiniteSet
++        >>> x = Symbol('x')
++        >>> Contains(x, Reals).as_set()
++        Reals
++        >>> Contains(x, FiniteSet(1, 2, 3)).as_set()
++        FiniteSet(1, 2, 3)
++        """
++        return self.args[1]
+diff --git a/temp_contains.py b/temp_contains.py
+new file mode 100644
+index 0000000000..b2d4268d12
+--- /dev/null
++++ b/temp_contains.py
+@@ -0,0 +1,48 @@
++from sympy.core import S
++from sympy.core.relational import Eq, Ne
++from sympy.logic.boolalg import BooleanFunction
++from sympy.utilities.misc import func_name
++from .sets import Set
++
++
++class Contains(BooleanFunction):
++    """
++    Asserts that x is an element of the set S.
++
++    Examples
++    ========
++
++    >>> from sympy import Symbol, Integer, S, Contains
++    >>> Contains(Integer(2), S.Integers)
++    True
++    >>> Contains(Integer(-2), S.Naturals)
++    False
++    >>> i = Symbol('i', integer=True)
++    >>> Contains(i, S.Naturals)
++    Contains(i, Naturals)
++
++    References
++    ==========
++
++    .. [1] https://en.wikipedia.org/wiki/Element_%28mathematics%29
++    """
++    @classmethod
++    def eval(cls, x, s):
++
++        if not isinstance(s, Set):
++            raise TypeError('expecting Set, not %s' % func_name(s))
++
++        ret = s.contains(x)
++        if not isinstance(ret, Contains) and (
++                ret in (S.true, S.false) or isinstance(ret, Set)):
++            return ret
++
++    @property
++    def binary_symbols(self):
++        return set().union(*[i.binary_symbols
++            for i in self.args[1].args
++            if i.is_Boolean or i.is_Symbol or
++            isinstance(i, (Eq, Ne))])
++
++    def as_set(self):
++        raise NotImplementedError()
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..0196076d3d
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,37 @@
++from sympy import Symbol, Contains, Reals, FiniteSet, Piecewise
++
++x = Symbol('x')
++y = Symbol('y')
++
++print("Testing Contains.as_set() fix:")
++try:
++    result = Contains(x, Reals).as_set()
++    print(f"Contains(x, Reals).as_set() = {result}")
++    print(f"Type: {type(result)}")
++    
++    # Test that the result has as_relational method
++    if hasattr(result, 'as_relational'):
++        print("Result has as_relational method - GOOD!")
++        relational_result = result.as_relational(x)
++        print(f"as_relational(x) = {relational_result}")
++    else:
++        print("ERROR: Result does not have as_relational method")
++        
++except Exception as e:
++    print(f"Error: {e}")
++
++print("\nTesting Contains with FiniteSet:")
++try:
++    result = Contains(x, FiniteSet(1, 2, 3)).as_set()
++    print(f"Contains(x, FiniteSet(1, 2, 3)).as_set() = {result}")
++    print(f"Type: {type(result)}")
++except Exception as e:
++    print(f"Error: {e}")
++
++print("\nTesting Piecewise with Contains (the original issue):")
++try:
++    result = Piecewise((6, Contains(x, Reals)), (7, True))
++    print(f"Piecewise result: {result}")
++    print("SUCCESS: Piecewise with Contains works!")
++except Exception as e:
++    print(f"Error: {e}")

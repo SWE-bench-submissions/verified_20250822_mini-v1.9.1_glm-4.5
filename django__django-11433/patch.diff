@@ -1,0 +1,1064 @@
+diff --git a/comprehensive_debug.py b/comprehensive_debug.py
+new file mode 100644
+index 0000000000..a6745156c7
+--- /dev/null
++++ b/comprehensive_debug.py
+@@ -0,0 +1,85 @@
++#!/usr/bin/env python
++"""
++Comprehensive debug script to understand the construct_instance issue
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django import forms
++
++# Create a test model with a default value
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    status = models.CharField(max_length=20, default='pending')
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a form for the model
++class TestForm(forms.ModelForm):
++    class Meta:
++        model = TestModel
++        fields = ['name']  # Note: 'status' field is not included
++    
++    def clean(self):
++        cleaned_data = super().clean()
++        print(f"DEBUG: In clean(), cleaned_data before = {cleaned_data}")
++        # Programmatically add the status field to cleaned_data
++        cleaned_data['status'] = 'active'
++        print(f"DEBUG: In clean(), cleaned_data after = {cleaned_data}")
++        return cleaned_data
++
++# Test the current behavior
++def test_comprehensive_debug():
++    print("Testing comprehensive debug...")
++    
++    # Create form with only name field
++    form_data = {'name': 'test'}
++    print(f"DEBUG: Form data = {form_data}")
++    
++    form = TestForm(form_data)
++    
++    print("Form is valid:", form.is_valid())
++    print("Cleaned data:", form.cleaned_data)
++    print("Form fields:", list(form.fields.keys()))
++    
++    # Create instance without saving to database
++    instance = TestModel()
++    print(f"DEBUG: Instance before construct_instance: status = {instance.status}")
++    
++    # Use the actual construct_instance
++    from django.forms.models import construct_instance
++    construct_instance(form, instance)
++    
++    print(f"DEBUG: Instance after construct_instance: status = {instance.status}")
++    print("Expected status: active")
++    print("Actual status matches expected:", instance.status == 'active')
++    
++    return instance.status == 'active'
++
++if __name__ == '__main__':
++    success = test_comprehensive_debug()
++    print("\nTest passed:", success)
++    sys.exit(0 if success else 1)
+diff --git a/debug_construct_instance.py b/debug_construct_instance.py
+new file mode 100644
+index 0000000000..802e19b5b7
+--- /dev/null
++++ b/debug_construct_instance.py
+@@ -0,0 +1,132 @@
++#!/usr/bin/env python
++"""
++Debug script to understand what's happening in construct_instance
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django import forms
++
++# Create a test model with a default value
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    status = models.CharField(max_length=20, default='pending')
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a form for the model
++class TestForm(forms.ModelForm):
++    class Meta:
++        model = TestModel
++        fields = ['name']  # Note: 'status' field is not included
++    
++    def clean(self):
++        cleaned_data = super().clean()
++        # Programmatically add the status field to cleaned_data
++        cleaned_data['status'] = 'active'
++        return cleaned_data
++
++# Import the original construct_instance function
++from django.forms.models import construct_instance as original_construct_instance
++
++def debug_construct_instance(form, instance, fields=None, exclude=None):
++    """
++    Debug version of construct_instance with print statements
++    """
++    from django.db import models
++    opts = instance._meta
++
++    cleaned_data = form.cleaned_data
++    print("DEBUG: cleaned_data =", cleaned_data)
++    
++    file_field_list = []
++    for f in opts.fields:
++        print(f"DEBUG: Processing field {f.name}")
++        print(f"DEBUG: f.editable = {f.editable}")
++        print(f"DEBUG: isinstance(f, models.AutoField) = {isinstance(f, models.AutoField)}")
++        print(f"DEBUG: f.name in cleaned_data = {f.name in cleaned_data}")
++        
++        if not f.editable or isinstance(f, models.AutoField) \
++                or f.name not in cleaned_data:
++            print(f"DEBUG: Skipping field {f.name} at first check")
++            continue
++            
++        if fields is not None and f.name not in fields:
++            print(f"DEBUG: Skipping field {f.name} due to fields restriction")
++            continue
++        if exclude and f.name in exclude:
++            print(f"DEBUG: Skipping field {f.name} due to exclude")
++            continue
++            
++        print(f"DEBUG: f.has_default() = {f.has_default()}")
++        if f.has_default():
++            print(f"DEBUG: f.get_default() = {f.get_default()}")
++        
++        print(f"DEBUG: form[{f.name}].field.widget.value_omitted_from_data(...) = {form[f.name].field.widget.value_omitted_from_data(form.data, form.files, form.add_prefix(f.name))}")
++        
++        # Original condition
++        if (f.has_default() and
++                form[f.name].field.widget.value_omitted_from_data(form.data, form.files, form.add_prefix(f.name))):
++            print(f"DEBUG: Skipping field {f.name} due to default + omitted condition")
++            continue
++            
++        print(f"DEBUG: Processing field {f.name} with value {cleaned_data[f.name]}")
++        
++        # Defer saving file-type fields until after the other fields, so a
++        # callable upload_to can use the values from other fields.
++        if isinstance(f, models.FileField):
++            file_field_list.append(f)
++        else:
++            f.save_form_data(instance, cleaned_data[f.name])
++
++    for f in file_field_list:
++        f.save_form_data(instance, cleaned_data[f.name])
++
++    return instance
++
++# Test the current behavior
++def test_debug_behavior():
++    print("Testing with debug construct_instance...")
++    
++    # Create form with only name field
++    form = TestForm({'name': 'test'})
++    
++    print("Form is valid:", form.is_valid())
++    print("Cleaned data:", form.cleaned_data)
++    
++    # Create instance without saving to database
++    instance = TestModel()
++    debug_construct_instance(form, instance)
++    print("Instance status:", instance.status)
++    print("Expected status: active")
++    print("Actual status matches expected:", instance.status == 'active')
++    
++    return instance.status == 'active'
++
++if __name__ == '__main__':
++    success = test_debug_behavior()
++    print("\nTest passed:", success)
++    sys.exit(0 if success else 1)
+diff --git a/debug_construct_instance_detailed.py b/debug_construct_instance_detailed.py
+new file mode 100644
+index 0000000000..10b4fcbd3f
+--- /dev/null
++++ b/debug_construct_instance_detailed.py
+@@ -0,0 +1,145 @@
++#!/usr/bin/env python
++"""
++Detailed debug script to understand construct_instance behavior
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django import forms
++
++# Create a test model with a default value
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    status = models.CharField(max_length=20, default='pending')
++    derived_field = models.CharField(max_length=20, default='not_derived')
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a form for the model - don't include derived_field
++class TestForm(forms.ModelForm):
++    class Meta:
++        model = TestModel
++        fields = ['name', 'status']  # Note: derived_field is not included
++    
++    def clean(self):
++        cleaned_data = super().clean()
++        # Derive the value for derived_field based on name
++        if 'name' in cleaned_data:
++            if cleaned_data['name'] == 'test':
++                cleaned_data['derived_field'] = 'derived_value'
++        return cleaned_data
++
++# Import the original construct_instance function
++from django.forms.models import construct_instance as original_construct_instance
++
++def debug_construct_instance(form, instance, fields=None, exclude=None):
++    """
++    Debug version of construct_instance with detailed print statements
++    """
++    from django.db import models
++    opts = instance._meta
++
++    cleaned_data = form.cleaned_data
++    print("DEBUG: cleaned_data =", cleaned_data)
++    
++    file_field_list = []
++    for f in opts.fields:
++        print(f"DEBUG: Processing field {f.name}")
++        print(f"DEBUG: f.editable = {f.editable}")
++        print(f"DEBUG: isinstance(f, models.AutoField) = {isinstance(f, models.AutoField)}")
++        print(f"DEBUG: f.name in cleaned_data = {f.name in cleaned_data}")
++        
++        if not f.editable or isinstance(f, models.AutoField) \
++                or f.name not in cleaned_data:
++            print(f"DEBUG: Skipping field {f.name} at first check")
++            continue
++            
++        if fields is not None and f.name not in fields:
++            print(f"DEBUG: Skipping field {f.name} due to fields restriction")
++            continue
++        if exclude and f.name in exclude:
++            print(f"DEBUG: Skipping field {f.name} due to exclude")
++            continue
++            
++        print(f"DEBUG: f.has_default() = {f.has_default()}")
++        if f.has_default():
++            print(f"DEBUG: f.get_default() = {f.get_default()}")
++        
++        print(f"DEBUG: f.name in form.fields = {f.name in form.fields}")
++        
++        # Current condition
++        if (f.has_default() and
++                f.name in form.fields and
++                form[f.name].field.widget.value_omitted_from_data(form.data, form.files, form.add_prefix(f.name))):
++            print(f"DEBUG: Skipping field {f.name} due to default + omitted condition")
++            continue
++            
++        print(f"DEBUG: Processing field {f.name} with value {cleaned_data[f.name]}")
++        
++        # Defer saving file-type fields until after the other fields, so a
++        # callable upload_to can use the values from other fields.
++        if isinstance(f, models.FileField):
++            file_field_list.append(f)
++        else:
++            f.save_form_data(instance, cleaned_data[f.name])
++            print(f"DEBUG: Saved {f.name} = {cleaned_data[f.name]} to instance")
++
++    for f in file_field_list:
++        f.save_form_data(instance, cleaned_data[f.name])
++        print(f"DEBUG: Saved file field {f.name} = {cleaned_data[f.name]} to instance")
++
++    return instance
++
++# Test with detailed debug
++def test_detailed_debug():
++    print("Testing with detailed debug...")
++    
++    # Create form with name and status
++    form_data = {'name': 'test', 'status': 'active'}
++    print(f"DEBUG: Form data = {form_data}")
++    
++    form = TestForm(form_data)
++    
++    print("Form is valid:", form.is_valid())
++    print("Cleaned data:", form.cleaned_data)
++    print("Form fields:", list(form.fields.keys()))
++    
++    # Create instance and use debug construct_instance
++    instance = TestModel()
++    print(f"DEBUG: Instance before: derived_field = {instance.derived_field}")
++    
++    debug_construct_instance(form, instance)
++    print(f"DEBUG: Instance after: derived_field = {instance.derived_field}")
++    
++    print("Expected derived_field: derived_value")
++    print("Actual derived_field matches expected:", instance.derived_field == 'derived_value')
++    
++    return instance.derived_field == 'derived_value'
++
++if __name__ == '__main__':
++    success = test_detailed_debug()
++    print("\nTest passed:", success)
++    sys.exit(0 if success else 1)
+diff --git a/debug_original_issue.py b/debug_original_issue.py
+new file mode 100644
+index 0000000000..7d1d7b472e
+--- /dev/null
++++ b/debug_original_issue.py
+@@ -0,0 +1,80 @@
++#!/usr/bin/env python
++"""
++Debug script to understand the original issue
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django import forms
++
++# Create a test model with a default value
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    status = models.CharField(max_length=20, default='pending')
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a form for the model - this time include the status field
++class TestForm(forms.ModelForm):
++    class Meta:
++        model = TestModel
++        fields = ['name', 'status']  # Include status field
++    
++    def clean(self):
++        cleaned_data = super().clean()
++        print(f"DEBUG: In clean(), cleaned_data before = {cleaned_data}")
++        # Only modify status if it wasn't in the form data
++        if 'status' not in self.data:
++            cleaned_data['status'] = 'active'
++        print(f"DEBUG: In clean(), cleaned_data after = {cleaned_data}")
++        return cleaned_data
++
++# Test the original issue scenario
++def test_original_issue():
++    print("Testing original issue scenario...")
++    
++    # Create form with only name field (status omitted)
++    form_data = {'name': 'test'}
++    print(f"DEBUG: Form data = {form_data}")
++    
++    form = TestForm(form_data)
++    
++    print("Form is valid:", form.is_valid())
++    print("Cleaned data:", form.cleaned_data)
++    print("Form fields:", list(form.fields.keys()))
++    
++    # Create instance using form.save(commit=False)
++    instance = form.save(commit=False)
++    print("Instance status:", instance.status)
++    print("Expected status: active")
++    print("Actual status matches expected:", instance.status == 'active')
++    
++    return instance.status == 'active'
++
++if __name__ == '__main__':
++    success = test_original_issue()
++    print("\nTest passed:", success)
++    sys.exit(0 if success else 1)
+diff --git a/debug_with_errors.py b/debug_with_errors.py
+new file mode 100644
+index 0000000000..e8d7d994f7
+--- /dev/null
++++ b/debug_with_errors.py
+@@ -0,0 +1,76 @@
++#!/usr/bin/env python
++"""
++Debug script to understand validation errors
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django import forms
++
++# Create a test model with a default value
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    status = models.CharField(max_length=20, default='pending')
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a form for the model - this time include the status field
++class TestForm(forms.ModelForm):
++    class Meta:
++        model = TestModel
++        fields = ['name', 'status']  # Include status field
++    
++    def clean(self):
++        cleaned_data = super().clean()
++        print(f"DEBUG: In clean(), cleaned_data before = {cleaned_data}")
++        # Only modify status if it wasn't in the form data
++        if 'status' not in self.data:
++            cleaned_data['status'] = 'active'
++        print(f"DEBUG: In clean(), cleaned_data after = {cleaned_data}")
++        return cleaned_data
++
++# Test the original issue scenario
++def test_with_errors():
++    print("Testing with validation errors...")
++    
++    # Create form with only name field (status omitted)
++    form_data = {'name': 'test'}
++    print(f"DEBUG: Form data = {form_data}")
++    
++    form = TestForm(form_data)
++    
++    print("Form is valid:", form.is_valid())
++    if not form.is_valid():
++        print("Form errors:", form.errors)
++    print("Cleaned data:", form.cleaned_data)
++    print("Form fields:", list(form.fields.keys()))
++    
++    return form.is_valid()
++
++if __name__ == '__main__':
++    success = test_with_errors()
++    print("\nForm is valid:", success)
++    sys.exit(0 if success else 1)
+diff --git a/django/forms/models.py b/django/forms/models.py
+index 5edbbd376f..3dfa598f9e 100644
+--- a/django/forms/models.py
++++ b/django/forms/models.py
+@@ -42,17 +42,18 @@ def construct_instance(form, instance, fields=None, exclude=None):
+         if not f.editable or isinstance(f, models.AutoField) \
+                 or f.name not in cleaned_data:
+             continue
+-        if fields is not None and f.name not in fields:
++        if fields is not None and f.name not in fields and f.name in form.fields:
+             continue
+         if exclude and f.name in exclude:
+             continue
+         # Leave defaults for fields that aren't in POST data, except for
+         # checkbox inputs because they don't appear in POST data if not checked.
++        # Skip fields that have a default value and were omitted from form data,
++        # but only if the field is actually in the form
+         if (f.has_default() and
++                f.name in form.fields and
+                 form[f.name].field.widget.value_omitted_from_data(form.data, form.files, form.add_prefix(f.name))):
+             continue
+-        # Defer saving file-type fields until after the other fields, so a
+-        # callable upload_to can use the values from other fields.
+         if isinstance(f, models.FileField):
+             file_field_list.append(f)
+         else:
+diff --git a/test_accurate_scenario.py b/test_accurate_scenario.py
+new file mode 100644
+index 0000000000..27da65f8a7
+--- /dev/null
++++ b/test_accurate_scenario.py
+@@ -0,0 +1,80 @@
++#!/usr/bin/env python
++"""
++Test script that accurately reflects the original PR scenario
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django import forms
++
++# Create a test model with a default value
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    status = models.CharField(max_length=20, default='pending')
++    derived_field = models.CharField(max_length=20, default='not_derived')
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a form for the model - don't include derived_field
++class TestForm(forms.ModelForm):
++    class Meta:
++        model = TestModel
++        fields = ['name', 'status']  # Note: derived_field is not included
++    
++    def clean(self):
++        cleaned_data = super().clean()
++        # Derive the value for derived_field based on name
++        if 'name' in cleaned_data:
++            if cleaned_data['name'] == 'test':
++                cleaned_data['derived_field'] = 'derived_value'
++        return cleaned_data
++
++# Test the accurate scenario
++def test_accurate_scenario():
++    print("Testing accurate PR scenario...")
++    
++    # Create form with name and status
++    form_data = {'name': 'test', 'status': 'active'}
++    print(f"DEBUG: Form data = {form_data}")
++    
++    form = TestForm(form_data)
++    
++    print("Form is valid:", form.is_valid())
++    print("Cleaned data:", form.cleaned_data)
++    print("Form fields:", list(form.fields.keys()))
++    
++    # Create instance using form.save(commit=False)
++    instance = form.save(commit=False)
++    print("Instance derived_field:", instance.derived_field)
++    print("Expected derived_field: derived_value")
++    print("Actual derived_field matches expected:", instance.derived_field == 'derived_value')
++    
++    return instance.derived_field == 'derived_value'
++
++if __name__ == '__main__':
++    success = test_accurate_scenario()
++    print("\nTest passed:", success)
++    sys.exit(0 if success else 1)
+diff --git a/test_cleaned_data_override.py b/test_cleaned_data_override.py
+new file mode 100644
+index 0000000000..8c2646dcac
+--- /dev/null
++++ b/test_cleaned_data_override.py
+@@ -0,0 +1,75 @@
++#!/usr/bin/env python
++"""
++Test script to reproduce the issue where cleaned_data cannot overwrite field default values.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django import forms
++
++# Create a test model with a default value
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    status = models.CharField(max_length=20, default='pending')
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a form for the model
++class TestForm(forms.ModelForm):
++    class Meta:
++        model = TestModel
++        fields = ['name']  # Note: 'status' field is not included
++    
++    def clean(self):
++        cleaned_data = super().clean()
++        # Programmatically add the status field to cleaned_data
++        cleaned_data['status'] = 'active'
++        return cleaned_data
++
++# Test the current behavior
++def test_current_behavior():
++    print("Testing current behavior...")
++    
++    # Create form with only name field
++    form = TestForm({'name': 'test'})
++    
++    print("Form is valid:", form.is_valid())
++    print("Cleaned data:", form.cleaned_data)
++    
++    # Create instance without saving to database - using direct construct_instance
++    instance = TestModel()
++    from django.forms.models import construct_instance
++    construct_instance(form, instance)
++    print("Instance status:", instance.status)
++    print("Expected status: active")
++    print("Actual status matches expected:", instance.status == 'active')
++    
++    return instance.status == 'active'
++
++if __name__ == '__main__':
++    success = test_current_behavior()
++    print("\nTest passed:", success)
++    sys.exit(0 if success else 1)
+diff --git a/test_default_behavior.py b/test_default_behavior.py
+new file mode 100644
+index 0000000000..e78fd00567
+--- /dev/null
++++ b/test_default_behavior.py
+@@ -0,0 +1,70 @@
++#!/usr/bin/env python
++"""
++Test script to ensure that default values still work correctly for fields not in cleaned_data
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django import forms
++
++# Create a test model with a default value
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    status = models.CharField(max_length=20, default='pending')
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a form for the model
++class TestForm(forms.ModelForm):
++    class Meta:
++        model = TestModel
++        fields = ['name']  # Note: 'status' field is not included
++    # No clean method override, so status won't be in cleaned_data
++
++# Test that default values are still used when field is not in cleaned_data
++def test_default_behavior():
++    print("Testing default behavior preservation...")
++    
++    # Create form with only name field
++    form = TestForm({'name': 'test'})
++    
++    print("Form is valid:", form.is_valid())
++    print("Cleaned data:", form.cleaned_data)
++    
++    # Create instance without saving to database
++    instance = TestModel()
++    from django.forms.models import construct_instance
++    construct_instance(form, instance)
++    print("Instance status:", instance.status)
++    print("Expected status: pending (default)")
++    print("Actual status matches expected:", instance.status == 'pending')
++    
++    return instance.status == 'pending'
++
++if __name__ == '__main__':
++    success = test_default_behavior()
++    print("\nTest passed:", success)
++    sys.exit(0 if success else 1)
+diff --git a/test_end_to_end.py b/test_end_to_end.py
+new file mode 100644
+index 0000000000..2e5d7461f8
+--- /dev/null
++++ b/test_end_to_end.py
+@@ -0,0 +1,73 @@
++#!/usr/bin/env python
++"""
++End-to-end test script that properly tests the form validation and save flow
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django import forms
++
++# Create a test model with a default value
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    status = models.CharField(max_length=20, default='pending')
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a form for the model
++class TestForm(forms.ModelForm):
++    class Meta:
++        model = TestModel
++        fields = ['name']  # Note: 'status' field is not included
++    
++    def clean(self):
++        cleaned_data = super().clean()
++        # Programmatically add the status field to cleaned_data
++        cleaned_data['status'] = 'active'
++        return cleaned_data
++
++# Test the complete end-to-end flow
++def test_end_to_end():
++    print("Testing end-to-end flow...")
++    
++    # Create form with only name field
++    form = TestForm({'name': 'test'})
++    
++    print("Form is valid:", form.is_valid())
++    print("Cleaned data:", form.cleaned_data)
++    
++    # Create instance using form.save(commit=False) - this should work now
++    instance = form.save(commit=False)
++    print("Instance status:", instance.status)
++    print("Expected status: active")
++    print("Actual status matches expected:", instance.status == 'active')
++    
++    return instance.status == 'active'
++
++if __name__ == '__main__':
++    success = test_end_to_end()
++    print("\nTest passed:", success)
++    sys.exit(0 if success else 1)
+diff --git a/test_form_save.py b/test_form_save.py
+new file mode 100644
+index 0000000000..228ae75dff
+--- /dev/null
++++ b/test_form_save.py
+@@ -0,0 +1,73 @@
++#!/usr/bin/env python
++"""
++Test script to test form.save(commit=False) behavior
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django import forms
++
++# Create a test model with a default value
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    status = models.CharField(max_length=20, default='pending')
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a form for the model
++class TestForm(forms.ModelForm):
++    class Meta:
++        model = TestModel
++        fields = ['name']  # Note: 'status' field is not included
++    
++    def clean(self):
++        cleaned_data = super().clean()
++        # Programmatically add the status field to cleaned_data
++        cleaned_data['status'] = 'active'
++        return cleaned_data
++
++# Test form.save(commit=False) behavior
++def test_form_save():
++    print("Testing form.save(commit=False) behavior...")
++    
++    # Create form with only name field
++    form = TestForm({'name': 'test'})
++    
++    print("Form is valid:", form.is_valid())
++    print("Cleaned data:", form.cleaned_data)
++    
++    # Create instance using form.save(commit=False)
++    instance = form.save(commit=False)
++    print("Instance status:", instance.status)
++    print("Expected status: active")
++    print("Actual status matches expected:", instance.status == 'active')
++    
++    return instance.status == 'active'
++
++if __name__ == '__main__':
++    success = test_form_save()
++    print("\nTest passed:", success)
++    sys.exit(0 if success else 1)
+diff --git a/test_proper_flow.py b/test_proper_flow.py
+new file mode 100644
+index 0000000000..27a01c6a2e
+--- /dev/null
++++ b/test_proper_flow.py
+@@ -0,0 +1,83 @@
++#!/usr/bin/env python
++"""
++Test script that properly tests the form validation and save flow
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django import forms
++
++# Create a test model with a default value
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    status = models.CharField(max_length=20, default='pending')
++    derived_field = models.CharField(max_length=20, default='not_derived')
++    
++    class Meta:
++        app_label = 'test'
++
++# Create a form for the model - don't include derived_field
++class TestForm(forms.ModelForm):
++    class Meta:
++        model = TestModel
++        fields = ['name', 'status']  # Note: derived_field is not included
++    
++    def clean(self):
++        cleaned_data = super().clean()
++        # Derive the value for derived_field based on name
++        if 'name' in cleaned_data:
++            if cleaned_data['name'] == 'test':
++                cleaned_data['derived_field'] = 'derived_value'
++        return cleaned_data
++
++# Test the proper flow
++def test_proper_flow():
++    print("Testing proper flow...")
++    
++    # Create form with name and status
++    form_data = {'name': 'test', 'status': 'active'}
++    print(f"DEBUG: Form data = {form_data}")
++    
++    form = TestForm(form_data)
++    
++    print("Form is valid:", form.is_valid())
++    print("Cleaned data:", form.cleaned_data)
++    print("Form fields:", list(form.fields.keys()))
++    
++    # Check the instance that was created during validation
++    print("Instance derived_field after validation:", form.instance.derived_field)
++    
++    # Create instance using form.save(commit=False)
++    instance = form.save(commit=False)
++    print("Instance derived_field after save:", instance.derived_field)
++    print("Expected derived_field: derived_value")
++    print("Actual derived_field matches expected:", instance.derived_field == 'derived_value')
++    
++    return instance.derived_field == 'derived_value'
++
++if __name__ == '__main__':
++    success = test_proper_flow()
++    print("\nTest passed:", success)
++    sys.exit(0 if success else 1)

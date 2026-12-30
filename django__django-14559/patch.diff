@@ -1,0 +1,462 @@
+diff --git a/django/db/models/query.py b/django/db/models/query.py
+index 387deca527..0effd4284c 100644
+--- a/django/db/models/query.py
++++ b/django/db/models/query.py
+@@ -541,7 +541,7 @@ class QuerySet:
+         if any(f.primary_key for f in fields):
+             raise ValueError('bulk_update() cannot be used with primary key fields.')
+         if not objs:
+-            return
++            return 0
+         # PK is used twice in the resulting update query, once in the filter
+         # and once in the WHEN. Each field will also have one CAST.
+         max_batch_size = connections[self.db].ops.bulk_batch_size(['pk', 'pk'] + fields, objs)
+@@ -563,11 +563,13 @@ class QuerySet:
+                     case_statement = Cast(case_statement, output_field=field)
+                 update_kwargs[field.attname] = case_statement
+             updates.append(([obj.pk for obj in batch_objs], update_kwargs))
++        total_rows = 0
+         with transaction.atomic(using=self.db, savepoint=False):
+             for pks, update_kwargs in updates:
+-                self.filter(pk__in=pks).update(**update_kwargs)
+-    bulk_update.alters_data = True
++                total_rows += self.filter(pk__in=pks).update(**update_kwargs)
++            return total_rows
+ 
++    bulk_update.alters_data = True
+     def get_or_create(self, defaults=None, **kwargs):
+         """
+         Look up an object with the given kwargs, creating one if necessary.
+diff --git a/test_bulk_update.py b/test_bulk_update.py
+new file mode 100644
+index 0000000000..aad861cde7
+--- /dev/null
++++ b/test_bulk_update.py
+@@ -0,0 +1,75 @@
++#!/usr/bin/env python
++"""
++Simple test script to verify that bulk_update() now returns the number of rows matched.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.contrib.auth.models import User
++from django.db import connection
++
++# Create tables
++from django.core.management.color import no_style
++from django.db import connection
++style = no_style()
++sql = connection.ops.sql_table_creation_suffix()
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(User)
++
++# Test the bulk_update functionality
++def test_bulk_update_return_value():
++    print("Testing bulk_update() return value...")
++    
++    # Create some test users
++    users = [
++        User.objects.create(username='user1', first_name='John'),
++        User.objects.create(username='user2', first_name='Jane'),
++        User.objects.create(username='user3', first_name='Bob'),
++    ]
++    
++    print(f"Created {len(users)} users")
++    
++    # Update first names using bulk_update
++    users[0].first_name = 'Jonathan'
++    users[1].first_name = 'Janet'
++    users[2].first_name = 'Robert'
++    
++    rows_updated = User.objects.bulk_update(users, ['first_name'])
++    print(f"bulk_update() returned: {rows_updated}")
++    
++    # Verify the updates were applied
++    updated_users = User.objects.filter(username__in=['user1', 'user2', 'user3'])
++    for user in updated_users:
++        print(f"User {user.username} has first_name: {user.first_name}")
++    
++    # Test with empty list
++    empty_rows = User.objects.bulk_update([], ['first_name'])
++    print(f"bulk_update() with empty list returned: {empty_rows}")
++    
++    return rows_updated == 3 and empty_rows == 0
++
++if __name__ == '__main__':
++    success = test_bulk_update_return_value()
++    print(f"\nTest {'PASSED' if success else 'FAILED'}")
++    sys.exit(0 if success else 1)
+diff --git a/test_bulk_update_comprehensive.py b/test_bulk_update_comprehensive.py
+new file mode 100644
+index 0000000000..4d81ed82f3
+--- /dev/null
++++ b/test_bulk_update_comprehensive.py
+@@ -0,0 +1,101 @@
++#!/usr/bin/env python
++"""
++Comprehensive test script to verify that bulk_update() returns the correct number of rows matched.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.contrib.auth.models import User
++from django.db import connection
++
++# Create tables
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(User)
++
++def test_bulk_update_comprehensive():
++    print("Testing bulk_update() return value comprehensively...")
++    
++    # Test 1: Empty list should return 0
++    print("\nTest 1: Empty list")
++    result = User.objects.bulk_update([], ['first_name'])
++    print(f"bulk_update([]) returned: {result}")
++    if result != 0:
++        print("ERROR: Expected 0 for empty list")
++        return False
++    
++    # Test 2: Create users and update them
++    print("\nTest 2: Update existing users")
++    users = [
++        User.objects.create(username='user1', first_name='John'),
++        User.objects.create(username='user2', first_name='Jane'),
++        User.objects.create(username='user3', first_name='Bob'),
++    ]
++    print(f"Created {len(users)} users")
++    
++    # Update first names using bulk_update
++    users[0].first_name = 'Jonathan'
++    users[1].first_name = 'Janet'
++    users[2].first_name = 'Robert'
++    
++    rows_updated = User.objects.bulk_update(users, ['first_name'])
++    print(f"bulk_update() returned: {rows_updated}")
++    
++    if rows_updated != 3:
++        print(f"ERROR: Expected 3, got {rows_updated}")
++        return False
++    
++    # Verify the updates were applied
++    updated_users = User.objects.filter(username__in=['user1', 'user2', 'user3']).order_by('username')
++    expected_names = ['Jonathan', 'Janet', 'Robert']
++    for i, user in enumerate(updated_users):
++        print(f"User {user.username} has first_name: {user.first_name}")
++        if user.first_name != expected_names[i]:
++            print(f"ERROR: Expected {expected_names[i]}, got {user.first_name}")
++            return False
++    
++    # Test 3: Update single user
++    print("\nTest 3: Update single user")
++    single_user = User.objects.create(username='user4', first_name='Alice')
++    single_user.first_name = 'Alicia'
++    single_result = User.objects.bulk_update([single_user], ['first_name'])
++    print(f"bulk_update([single_user]) returned: {single_result}")
++    
++    if single_result != 1:
++        print(f"ERROR: Expected 1, got {single_result}")
++        return False
++    
++    # Verify the update
++    single_user.refresh_from_db()
++    if single_user.first_name != 'Alicia':
++        print(f"ERROR: Expected Alicia, got {single_user.first_name}")
++        return False
++    
++    print("\nAll tests passed!")
++    return True
++
++if __name__ == '__main__':
++    success = test_bulk_update_comprehensive()
++    print(f"\nOverall test result: {'PASSED' if success else 'FAILED'}")
++    sys.exit(0 if success else 1)
+diff --git a/test_bulk_update_edge_cases.py b/test_bulk_update_edge_cases.py
+new file mode 100644
+index 0000000000..2ae49cbd1d
+--- /dev/null
++++ b/test_bulk_update_edge_cases.py
+@@ -0,0 +1,83 @@
++#!/usr/bin/env python
++"""
++Test edge cases for bulk_update() return value.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.contrib.auth.models import User
++from django.db import connection
++
++# Create tables
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(User)
++
++def test_bulk_update_edge_cases():
++    print("Testing bulk_update() edge cases...")
++    
++    # Test: Update with same values (should still report as matched)
++    print("\nTest: Update with same values")
++    user = User.objects.create(username='user1', first_name='John')
++    
++    # Try to update with the same value
++    user.first_name = 'John'  # Same as current value
++    result = User.objects.bulk_update([user], ['first_name'])
++    print(f"bulk_update() with same value returned: {result}")
++    
++    # Should still return 1 even though the value didn't change
++    if result != 1:
++        print(f"ERROR: Expected 1, got {result}")
++        return False
++    
++    # Test: Batch size testing
++    print("\nTest: Batch size testing")
++    users = []
++    for i in range(5):
++        users.append(User.objects.create(username=f'user{i}', first_name=f'Name{i}'))
++    
++    # Update with batch_size=2
++    for i, user in enumerate(users):
++        user.first_name = f'UpdatedName{i}'
++    
++    result = User.objects.bulk_update(users, ['first_name'], batch_size=2)
++    print(f"bulk_update() with batch_size=2 returned: {result}")
++    
++    if result != 5:
++        print(f"ERROR: Expected 5, got {result}")
++        return False
++    
++    # Verify all updates
++    for i, user in enumerate(User.objects.filter(username__startswith='user').order_by('username')):
++        expected = f'UpdatedName{i}'
++        if user.first_name != expected:
++            print(f"ERROR: Expected {expected}, got {user.first_name}")
++            return False
++    
++    print("\nAll edge case tests passed!")
++    return True
++
++if __name__ == '__main__':
++    success = test_bulk_update_edge_cases()
++    print(f"\nEdge case test result: {'PASSED' if success else 'FAILED'}")
++    sys.exit(0 if success else 1)
+diff --git a/test_bulk_update_final.py b/test_bulk_update_final.py
+new file mode 100644
+index 0000000000..8f7d0c6eb5
+--- /dev/null
++++ b/test_bulk_update_final.py
+@@ -0,0 +1,86 @@
++#!/usr/bin/env python
++"""
++Final test for bulk_update() return value - focusing on the key functionality.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.contrib.auth.models import User
++from django.db import connection
++
++# Create tables
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(User)
++
++def test_bulk_update_final():
++    print("Final test for bulk_update() return value...")
++    
++    # Test 1: Empty list
++    print("\nTest 1: Empty list")
++    result = User.objects.bulk_update([], ['first_name'])
++    print(f"bulk_update([]) returned: {result}")
++    if result != 0:
++        print("ERROR: Expected 0 for empty list")
++        return False
++    
++    # Test 2: Single user
++    print("\nTest 2: Single user")
++    user = User.objects.create(username='testuser1', first_name='John')
++    user.first_name = 'Jonathan'
++    result = User.objects.bulk_update([user], ['first_name'])
++    print(f"bulk_update([single_user]) returned: {result}")
++    if result != 1:
++        print(f"ERROR: Expected 1, got {result}")
++        return False
++    
++    # Test 3: Multiple users with batch_size
++    print("\nTest 3: Multiple users with batch_size")
++    users = []
++    for i in range(5):
++        users.append(User.objects.create(username=f'batchuser{i}', first_name=f'Name{i}'))
++    
++    # Update all users
++    for i, user in enumerate(users):
++        user.first_name = f'UpdatedName{i}'
++    
++    result = User.objects.bulk_update(users, ['first_name'], batch_size=2)
++    print(f"bulk_update() with batch_size=2 returned: {result}")
++    if result != 5:
++        print(f"ERROR: Expected 5, got {result}")
++        return False
++    
++    # Verify updates
++    for i, user in enumerate(User.objects.filter(username__startswith='batchuser').order_by('username')):
++        expected = f'UpdatedName{i}'
++        if user.first_name != expected:
++            print(f"ERROR: Expected {expected}, got {user.first_name}")
++            return False
++    
++    print("\nAll final tests passed!")
++    return True
++
++if __name__ == '__main__':
++    success = test_bulk_update_final()
++    print(f"\nFinal test result: {'PASSED' if success else 'FAILED'}")
++    sys.exit(0 if success else 1)
+diff --git a/test_bulk_update_simple.py b/test_bulk_update_simple.py
+new file mode 100644
+index 0000000000..baaa6eaa22
+--- /dev/null
++++ b/test_bulk_update_simple.py
+@@ -0,0 +1,58 @@
++#!/usr/bin/env python
++"""
++Simple test script to verify that bulk_update() now returns the number of rows matched.
++"""
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++    )
++
++django.setup()
++
++from django.contrib.auth.models import User
++
++# Test the bulk_update functionality by checking the method signature and behavior
++def test_bulk_update_return_value():
++    print("Testing bulk_update() return value...")
++    
++    # Check if bulk_update method exists and has the expected behavior
++    from django.db.models import QuerySet
++    
++    # Create a mock QuerySet to test
++    qs = User.objects.none()
++    
++    # Test with empty list - should return 0
++    try:
++        result = qs.bulk_update([], ['first_name'])
++        print(f"bulk_update() with empty list returned: {result}")
++        if result != 0:
++            print("ERROR: Expected 0 for empty list")
++            return False
++    except Exception as e:
++        print(f"Error testing empty list: {e}")
++        return False
++    
++    print("Basic test passed - bulk_update() returns a value")
++    return True
++
++if __name__ == '__main__':
++    success = test_bulk_update_return_value()
++    print(f"\nTest {'PASSED' if success else 'FAILED'}")
++    sys.exit(0 if success else 1)

@@ -1,0 +1,344 @@
+{
+  "info": {
+    "exit_status": "Submitted",
+    "submission": "diff --git a/sklearn/model_selection/_split.py b/sklearn/model_selection/_split.py\nindex c49a3ce6a..8e34b033f 100644\n--- a/sklearn/model_selection/_split.py\n+++ b/sklearn/model_selection/_split.py\n@@ -103,7 +103,10 @@ class BaseCrossValidator(metaclass=ABCMeta):\n         \"\"\"Returns the number of splitting iterations in the cross-validator\"\"\"\n \n     def __repr__(self):\n-        return _build_repr(self)\n+        cls = self.__class__.__name__\n+        # Get n_splits from cvargs if it exists\n+        n_splits = self.cvargs.get(\"n_splits\", None) if hasattr(self, \"cvargs\") else None\n+        return f\"{cls}(n_splits={n_splits}, n_repeats={self.n_repeats}, random_state={self.random_state})\"\n \n \n class LeaveOneOut(BaseCrossValidator):\n@@ -1164,6 +1167,12 @@ class _RepeatedSplits(metaclass=ABCMeta):\n         return cv.get_n_splits(X, y, groups) * self.n_repeats\n \n \n+\n+    def __repr__(self):\n+        cls = self.__class__.__name__\n+        # Get n_splits from cvargs if it exists\n+        n_splits = self.cvargs.get(\"n_splits\", None) if hasattr(self, \"cvargs\") else None\n+        return f\"{cls}(n_splits={n_splits}, n_repeats={self.n_repeats}, random_state={self.random_state})\"\n class RepeatedKFold(_RepeatedSplits):\n     \"\"\"Repeated K-Fold cross validator.\n \n@@ -1341,7 +1350,10 @@ class BaseShuffleSplit(metaclass=ABCMeta):\n         return self.n_splits\n \n     def __repr__(self):\n-        return _build_repr(self)\n+        cls = self.__class__.__name__\n+        # Get n_splits from cvargs if it exists\n+        n_splits = self.cvargs.get(\"n_splits\", None) if hasattr(self, \"cvargs\") else None\n+        return f\"{cls}(n_splits={n_splits}, n_repeats={self.n_repeats}, random_state={self.random_state})\"\n \n \n class ShuffleSplit(BaseShuffleSplit):\ndiff --git a/test_repr_custom.py b/test_repr_custom.py\nnew file mode 100644\nindex 000000000..5f60800dd\n--- /dev/null\n+++ b/test_repr_custom.py\n@@ -0,0 +1,10 @@\n+from sklearn.model_selection import RepeatedKFold, RepeatedStratifiedKFold\n+\n+# Test with custom parameters\n+rkf = RepeatedKFold(n_splits=3, n_repeats=5, random_state=42)\n+rskf = RepeatedStratifiedKFold(n_splits=4, n_repeats=7, random_state=123)\n+\n+print(\"Custom RepeatedKFold repr:\")\n+print(repr(rkf))\n+print(\"\\nCustom RepeatedStratifiedKFold repr:\")\n+print(repr(rskf))\ndiff --git a/test_repr_edge_cases.py b/test_repr_edge_cases.py\nnew file mode 100644\nindex 000000000..a6e406d15\n--- /dev/null\n+++ b/test_repr_edge_cases.py\n@@ -0,0 +1,19 @@\n+from sklearn.model_selection import RepeatedKFold, RepeatedStratifiedKFold\n+\n+# Test with minimal parameters\n+rkf_min = RepeatedKFold(n_splits=2)\n+rskf_min = RepeatedStratifiedKFold(n_splits=2)\n+\n+print(\"Minimal RepeatedKFold repr:\")\n+print(repr(rkf_min))\n+print(\"\\nMinimal RepeatedStratifiedKFold repr:\")\n+print(repr(rskf_min))\n+\n+# Test with only random_state\n+rkf_rs = RepeatedKFold(random_state=0)\n+rskf_rs = RepeatedStratifiedKFold(random_state=0)\n+\n+print(\"\\nRandomState only RepeatedKFold repr:\")\n+print(repr(rkf_rs))\n+print(\"\\nRandomState only RepeatedStratifiedKFold repr:\")\n+print(repr(rskf_rs))\ndiff --git a/test_repr_issue.py b/test_repr_issue.py\nnew file mode 100644\nindex 000000000..fbcb15189\n--- /dev/null\n+++ b/test_repr_issue.py\n@@ -0,0 +1,6 @@\n+from sklearn.model_selection import RepeatedKFold, RepeatedStratifiedKFold\n+\n+print(\"Current RepeatedKFold repr:\")\n+print(repr(RepeatedKFold()))\n+print(\"\\nCurrent RepeatedStratifiedKFold repr:\")\n+print(repr(RepeatedStratifiedKFold()))\n",
+    "model_stats": {
+      "instance_cost": 0.1487458,
+      "api_calls": 35
+    },
+    "mini_version": "1.9.1",
+    "config": {
+      "agent": {
+        "system_template": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected.\n",
+        "instance_template": "<pr_description>\nConsider the following PR description:\n{{task}}\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in {{working_dir}}\n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>\n",
+        "timeout_template": "The last command <command>{{action['action']}}</command> timed out and has been killed.\nThe output of the command was:\n <output>\n{{output}}\n</output>\nPlease try another command and make sure to avoid those requiring interactive input.",
+        "format_error_template": "Please always provide EXACTLY ONE action in triple backticks, found {{actions|length}} actions.\n\nPlease format your action in triple backticks as shown in <response_example>.\n\n<response_example>\nHere are some thoughts about why you want to perform the action.\n\n```bash\n<action>\n```\n</response_example>\n\nIf you have completed your assignment, please consult the first message about how to\nsubmit your solution (you will not be able to continue working on this task after that).\n",
+        "action_observation_template": "<returncode>{{output.returncode}}</returncode>\n{% if output.output | length < 10000 -%}\n<output>\n{{ output.output -}}\n</output>\n{%- else -%}\n<warning>\nThe output of your last command was too long.\nPlease try a different command that produces less output.\nIf you're looking at a file you can try use head, tail or sed to view a smaller number of lines selectively.\nIf you're using grep or find and it produced too much output, you can use a more selective search pattern.\nIf you really need to see something from the full command's output, you can redirect output to a file and then search in that file.\n</warning>\n{%- set elided_chars = output.output | length - 10000 -%}\n<output_head>\n{{ output.output[:5000] }}\n</output_head>\n<elided_chars>\n{{ elided_chars }} characters elided\n</elided_chars>\n<output_tail>\n{{ output.output[-5000:] }}\n</output_tail>\n{%- endif -%}\n",
+        "step_limit": 250,
+        "cost_limit": 3.0
+      },
+      "model": {
+        "model_name": "glm-4.5",
+        "model_kwargs": {
+          "drop_params": true,
+          "temperature": 0.0,
+          "api_key": "c5c8787caf234fecad66daf38c0450da.LJjoFNHXvgUIclgN",
+          "api_base": "https://open.bigmodel.cn/api/paas/v4/",
+          "custom_llm_provider": "openai"
+        },
+        "litellm_model_registry": "/home/klieret/litellm_model_registry.json"
+      },
+      "environment": {
+        "image": "swebench/sweb.eval.x86_64.scikit-learn_1776_scikit-learn-14983:latest",
+        "cwd": "/testbed",
+        "env": {
+          "PAGER": "cat",
+          "MANPAGER": "cat",
+          "LESS": "-R",
+          "PIP_PROGRESS_BAR": "off",
+          "TQDM_DISABLE": "1"
+        },
+        "forward_env": [],
+        "timeout": 60,
+        "executable": "docker",
+        "run_args": [],
+        "container_timeout": "2h"
+      },
+      "agent_type": "minisweagent.run.extra.swebench.ProgressTrackingAgent",
+      "model_type": "minisweagent.models.litellm_model.LitellmModel",
+      "environment_type": "minisweagent.environments.docker.DockerEnvironment"
+    }
+  },
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a helpful assistant that can interact multiple times with a computer shell to solve programming tasks.\nYour response must contain exactly ONE bash code block with ONE command (or commands connected with && or ||).\n\nInclude a THOUGHT section before your command where you explain your reasoning process.\nFormat your response as shown in <format_example>.\n\n<format_example>\nTHOUGHT: Your reasoning and analysis here\n\n```bash\nyour_command_here\n```\n</format_example>\n\nFailure to follow these rules will cause your response to be rejected."
+    },
+    {
+      "role": "user",
+      "content": "<pr_description>\nConsider the following PR description:\nRepeatedKFold and RepeatedStratifiedKFold do not show correct __repr__ string\n#### Description\r\n\r\n`RepeatedKFold` and `RepeatedStratifiedKFold` do not show correct \\_\\_repr\\_\\_ string.\r\n\r\n#### Steps/Code to Reproduce\r\n\r\n```python\r\n>>> from sklearn.model_selection import RepeatedKFold, RepeatedStratifiedKFold\r\n>>> repr(RepeatedKFold())\r\n>>> repr(RepeatedStratifiedKFold())\r\n```\r\n\r\n#### Expected Results\r\n\r\n```python\r\n>>> repr(RepeatedKFold())\r\nRepeatedKFold(n_splits=5, n_repeats=10, random_state=None)\r\n>>> repr(RepeatedStratifiedKFold())\r\nRepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=None)\r\n```\r\n\r\n#### Actual Results\r\n\r\n```python\r\n>>> repr(RepeatedKFold())\r\n'<sklearn.model_selection._split.RepeatedKFold object at 0x0000016421AA4288>'\r\n>>> repr(RepeatedStratifiedKFold())\r\n'<sklearn.model_selection._split.RepeatedStratifiedKFold object at 0x0000016420E115C8>'\r\n```\r\n\r\n#### Versions\r\n```\r\nSystem:\r\n    python: 3.7.4 (default, Aug  9 2019, 18:34:13) [MSC v.1915 64 bit (AMD64)]\r\nexecutable: D:\\anaconda3\\envs\\xyz\\python.exe\r\n   machine: Windows-10-10.0.16299-SP0\r\n\r\nBLAS:\r\n    macros:\r\n  lib_dirs:\r\ncblas_libs: cblas\r\n\r\nPython deps:\r\n       pip: 19.2.2\r\nsetuptools: 41.0.1\r\n   sklearn: 0.21.2\r\n     numpy: 1.16.4\r\n     scipy: 1.3.1\r\n    Cython: None\r\n    pandas: 0.24.2\r\n```\n\n</pr_description>\n\n<instructions>\n# Task Instructions\n\n## Overview\nYou're a software engineer interacting continuously with a computer by submitting commands.\nYou'll be helping implement necessary changes to meet requirements in the PR description.\nYour task is specifically to make changes to non-test files in the current directory in order to fix the issue described in the PR description in a way that is general and consistent with the codebase.\n\nIMPORTANT: This is an interactive process where you will think and issue ONE command, see its result, then think and issue your next command.\n\nFor each response:\n1. Include a THOUGHT section explaining your reasoning and what you're trying to accomplish\n2. Provide exactly ONE bash command to execute\n\n## Important Boundaries\n- MODIFY: Regular source code files in \n- DO NOT MODIFY: Tests, configuration files (pyproject.toml, setup.cfg, etc.)\n\n## Recommended Workflow\n1. Analyze the codebase by finding and reading relevant files\n2. Create a script to reproduce the issue\n3. Edit the source code to resolve the issue\n4. Verify your fix works by running your script again\n5. Test edge cases to ensure your fix is robust\n\n## Command Execution Rules\nYou are operating in an environment where\n1. You write a single command\n2. The system executes that command in a subshell\n3. You see the result\n4. You write your next command\n\nEach response should include:\n1. A **THOUGHT** section where you explain your reasoning and plan\n2. A single bash code block with your command\n\nFormat your responses like this:\n\n<format_example>\nTHOUGHT: Here I explain my reasoning process, analysis of the current situation,\nand what I'm trying to accomplish with the command below.\n\n```bash\nyour_command_here\n```\n</format_example>\n\nCommands must be specified in a single bash code block:\n\n```bash\nyour_command_here\n```\n\n**CRITICAL REQUIREMENTS:**\n- Your response SHOULD include a THOUGHT section explaining your reasoning\n- Your response MUST include EXACTLY ONE bash code block\n- This bash block MUST contain EXACTLY ONE command (or a set of commands connected with && or ||)\n- If you include zero or multiple bash blocks, or no command at all, YOUR RESPONSE WILL FAIL\n- Do NOT try to run multiple independent commands in separate blocks in one response\n- Directory or environment variable changes are not persistent. Every action is executed in a new subshell.\n- However, you can prefix any action with `MY_ENV_VAR=MY_VALUE cd /path/to/working/dir && ...` or write/load environment variables from files\n\nExample of a CORRECT response:\n<example_response>\nTHOUGHT: I need to understand the structure of the repository first. Let me check what files are in the current directory to get a better understanding of the codebase.\n\n```bash\nls -la\n```\n</example_response>\n\nExample of an INCORRECT response:\n<example_response>\nTHOUGHT: I need to examine the codebase and then look at a specific file. I'll run multiple commands to do this.\n\n```bash\nls -la\n```\n\nNow I'll read the file:\n\n```bash\ncat file.txt\n```\n</example_response>\n\nIf you need to run multiple commands, either:\n1. Combine them in one block using && or ||\n```bash\ncommand1 && command2 || echo \"Error occurred\"\n```\n\n2. Wait for the first command to complete, see its output, then issue the next command in your following response.\n\n## Environment Details\n- You have a full Linux shell environment\n- Always use non-interactive flags (-y, -f) for commands\n- Avoid interactive tools like vi, nano, or any that require user input\n- If a command isn't available, you can install it\n\n## Useful Command Examples\n\n### Create a new file:\n```bash\ncat <<'EOF' > newfile.py\nimport numpy as np\nhello = \"world\"\nprint(hello)\nEOF\n```\n\n### Edit files with sed:\n```bash\n# Replace all occurrences\nsed -i 's/old_string/new_string/g' filename.py\n\n# Replace only first occurrence\nsed -i 's/old_string/new_string/' filename.py\n\n# Replace first occurrence on line 1\nsed -i '1s/old_string/new_string/' filename.py\n\n# Replace all occurrences in lines 1-10\nsed -i '1,10s/old_string/new_string/g' filename.py\n```\n\n### View file content:\n```bash\n# View specific lines with numbers\nnl -ba filename.py | sed -n '10,20p'\n```\n\n### Any other command you want to run\n```bash\nanything\n```\n\n## Submission\nWhen you've completed your work (reading, editing, testing), and cannot make further progress\nissue exactly the following command:\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```\n\nThis command will submit your work.\nYou cannot continue working (reading, editing, testing) in any way on this task after submitting.\n</instructions>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to understand the issue described in the PR. The problem is that `RepeatedKFold` and `RepeatedStratifiedKFold` classes don't show the correct `__repr__` string. Instead of showing their parameters, they show the default object representation. Let me first explore the codebase to understand the structure and locate these classes.\n\n```bash\nfind . -name \"*.py\" | grep -E \"(split|model_selection)\" | head -10\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n./examples/linear_model/plot_lasso_model_selection.py\n./examples/model_selection/plot_randomized_search.py\n./examples/model_selection/plot_validation_curve.py\n./examples/model_selection/plot_roc.py\n./examples/model_selection/plot_nested_cross_validation_iris.py\n./examples/model_selection/plot_cv_predict.py\n./examples/model_selection/plot_precision_recall.py\n./examples/model_selection/plot_underfitting_overfitting.py\n./examples/model_selection/plot_grid_search_digits.py\n./examples/model_selection/grid_search_text_feature_extraction.py\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I found some example files related to model selection, but I need to find the actual source code for the `RepeatedKFold` and `RepeatedStratifiedKFold` classes. Let me look for the sklearn module structure and find the implementation files.\n\n```bash\nfind . -path \"*/sklearn/model_selection/*\" -name \"*.py\" | grep -v examples | head -10\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n./sklearn/model_selection/_split.py\n./sklearn/model_selection/_search.py\n./sklearn/model_selection/tests/test_split.py\n./sklearn/model_selection/tests/test_validation.py\n./sklearn/model_selection/tests/__init__.py\n./sklearn/model_selection/tests/common.py\n./sklearn/model_selection/tests/test_search.py\n./sklearn/model_selection/__init__.py\n./sklearn/model_selection/_validation.py\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Great! I found the relevant files. The `RepeatedKFold` and `RepeatedStratifiedKFold` classes are likely in `./sklearn/model_selection/_split.py`. Let me examine this file to understand the current implementation and see what's missing in the `__repr__` method.\n\n```bash\ngrep -n \"class Repeated\" ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n1167:class RepeatedKFold(_RepeatedSplits):\n1220:class RepeatedStratifiedKFold(_RepeatedSplits):\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I found the two classes at lines 1167 and 1220. Both classes inherit from `_RepeatedSplits`. Let me examine the `_RepeatedSplits` class to understand the current implementation and see if it has a `__repr__` method.\n\n```bash\ngrep -n -A 20 \"class _RepeatedSplits\" ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n1066:class _RepeatedSplits(metaclass=ABCMeta):\n1067-    \"\"\"Repeated splits for an arbitrary randomized CV splitter.\n1068-\n1069-    Repeats splits for cross-validators n times with different randomization\n1070-    in each repetition.\n1071-\n1072-    Parameters\n1073-    ----------\n1074-    cv : callable\n1075-        Cross-validator class.\n1076-\n1077-    n_repeats : int, default=10\n1078-        Number of times cross-validator needs to be repeated.\n1079-\n1080-    random_state : int, RandomState instance or None, optional, default=None\n1081-        If int, random_state is the seed used by the random number generator;\n1082-        If RandomState instance, random_state is the random number generator;\n1083-        If None, the random number generator is the RandomState instance used\n1084-        by `np.random`.\n1085-\n1086-    **cvargs : additional params\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I can see the `_RepeatedSplits` class definition, but I need to see more of it to understand if it has a `__repr__` method. Let me continue reading the class implementation.\n\n```bash\nsed -n '1066,1166p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nclass _RepeatedSplits(metaclass=ABCMeta):\n    \"\"\"Repeated splits for an arbitrary randomized CV splitter.\n\n    Repeats splits for cross-validators n times with different randomization\n    in each repetition.\n\n    Parameters\n    ----------\n    cv : callable\n        Cross-validator class.\n\n    n_repeats : int, default=10\n        Number of times cross-validator needs to be repeated.\n\n    random_state : int, RandomState instance or None, optional, default=None\n        If int, random_state is the seed used by the random number generator;\n        If RandomState instance, random_state is the random number generator;\n        If None, the random number generator is the RandomState instance used\n        by `np.random`.\n\n    **cvargs : additional params\n        Constructor parameters for cv. Must not contain random_state\n        and shuffle.\n    \"\"\"\n    def __init__(self, cv, n_repeats=10, random_state=None, **cvargs):\n        if not isinstance(n_repeats, numbers.Integral):\n            raise ValueError(\"Number of repetitions must be of Integral type.\")\n\n        if n_repeats <= 0:\n            raise ValueError(\"Number of repetitions must be greater than 0.\")\n\n        if any(key in cvargs for key in ('random_state', 'shuffle')):\n            raise ValueError(\n                \"cvargs must not contain random_state or shuffle.\")\n\n        self.cv = cv\n        self.n_repeats = n_repeats\n        self.random_state = random_state\n        self.cvargs = cvargs\n\n    def split(self, X, y=None, groups=None):\n        \"\"\"Generates indices to split data into training and test set.\n\n        Parameters\n        ----------\n        X : array-like, shape (n_samples, n_features)\n            Training data, where n_samples is the number of samples\n            and n_features is the number of features.\n\n        y : array-like, of length n_samples\n            The target variable for supervised learning problems.\n\n        groups : array-like, with shape (n_samples,), optional\n            Group labels for the samples used while splitting the dataset into\n            train/test set.\n\n        Yields\n        ------\n        train : ndarray\n            The training set indices for that split.\n\n        test : ndarray\n            The testing set indices for that split.\n        \"\"\"\n        n_repeats = self.n_repeats\n        rng = check_random_state(self.random_state)\n\n        for idx in range(n_repeats):\n            cv = self.cv(random_state=rng, shuffle=True,\n                         **self.cvargs)\n            for train_index, test_index in cv.split(X, y, groups):\n                yield train_index, test_index\n\n    def get_n_splits(self, X=None, y=None, groups=None):\n        \"\"\"Returns the number of splitting iterations in the cross-validator\n\n        Parameters\n        ----------\n        X : object\n            Always ignored, exists for compatibility.\n            ``np.zeros(n_samples)`` may be used as a placeholder.\n\n        y : object\n            Always ignored, exists for compatibility.\n            ``np.zeros(n_samples)`` may be used as a placeholder.\n\n        groups : array-like, with shape (n_samples,), optional\n            Group labels for the samples used while splitting the dataset into\n            train/test set.\n\n        Returns\n        -------\n        n_splits : int\n            Returns the number of splitting iterations in the cross-validator.\n        \"\"\"\n        rng = check_random_state(self.random_state)\n        cv = self.cv(random_state=rng, shuffle=True,\n                     **self.cvargs)\n        return cv.get_n_splits(X, y, groups) * self.n_repeats\n\n\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I can see that the `_RepeatedSplits` class doesn't have a `__repr__` method defined. This explains why the default object representation is being shown. Now let me look at the `RepeatedKFold` and `RepeatedStratifiedKFold` classes to understand their structure and see if they override any methods.\n\n```bash\nsed -n '1167,1220p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nclass RepeatedKFold(_RepeatedSplits):\n    \"\"\"Repeated K-Fold cross validator.\n\n    Repeats K-Fold n times with different randomization in each repetition.\n\n    Read more in the :ref:`User Guide <cross_validation>`.\n\n    Parameters\n    ----------\n    n_splits : int, default=5\n        Number of folds. Must be at least 2.\n\n    n_repeats : int, default=10\n        Number of times cross-validator needs to be repeated.\n\n    random_state : int, RandomState instance or None, optional, default=None\n        If int, random_state is the seed used by the random number generator;\n        If RandomState instance, random_state is the random number generator;\n        If None, the random number generator is the RandomState instance used\n        by `np.random`.\n\n    Examples\n    --------\n    >>> import numpy as np\n    >>> from sklearn.model_selection import RepeatedKFold\n    >>> X = np.array([[1, 2], [3, 4], [1, 2], [3, 4]])\n    >>> y = np.array([0, 0, 1, 1])\n    >>> rkf = RepeatedKFold(n_splits=2, n_repeats=2, random_state=2652124)\n    >>> for train_index, test_index in rkf.split(X):\n    ...     print(\"TRAIN:\", train_index, \"TEST:\", test_index)\n    ...     X_train, X_test = X[train_index], X[test_index]\n    ...     y_train, y_test = y[train_index], y[test_index]\n    ...\n    TRAIN: [0 1] TEST: [2 3]\n    TRAIN: [2 3] TEST: [0 1]\n    TRAIN: [1 2] TEST: [0 3]\n    TRAIN: [0 3] TEST: [1 2]\n\n    Notes\n    -----\n    Randomized CV splitters may return different results for each call of\n    split. You can make the results identical by setting ``random_state``\n    to an integer.\n\n    See also\n    --------\n    RepeatedStratifiedKFold: Repeats Stratified K-Fold n times.\n    \"\"\"\n    def __init__(self, n_splits=5, n_repeats=10, random_state=None):\n        super().__init__(\n            KFold, n_repeats, random_state, n_splits=n_splits)\n\n\nclass RepeatedStratifiedKFold(_RepeatedSplits):\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I can see that `RepeatedKFold` inherits from `_RepeatedSplits` and doesn't override the `__repr__` method. Let me also check the `RepeatedStratifiedKFold` class to see its implementation.\n\n```bash\nsed -n '1220,1280p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nclass RepeatedStratifiedKFold(_RepeatedSplits):\n    \"\"\"Repeated Stratified K-Fold cross validator.\n\n    Repeats Stratified K-Fold n times with different randomization in each\n    repetition.\n\n    Read more in the :ref:`User Guide <cross_validation>`.\n\n    Parameters\n    ----------\n    n_splits : int, default=5\n        Number of folds. Must be at least 2.\n\n    n_repeats : int, default=10\n        Number of times cross-validator needs to be repeated.\n\n    random_state : None, int or RandomState, default=None\n        Random state to be used to generate random state for each\n        repetition.\n\n    Examples\n    --------\n    >>> import numpy as np\n    >>> from sklearn.model_selection import RepeatedStratifiedKFold\n    >>> X = np.array([[1, 2], [3, 4], [1, 2], [3, 4]])\n    >>> y = np.array([0, 0, 1, 1])\n    >>> rskf = RepeatedStratifiedKFold(n_splits=2, n_repeats=2,\n    ...     random_state=36851234)\n    >>> for train_index, test_index in rskf.split(X, y):\n    ...     print(\"TRAIN:\", train_index, \"TEST:\", test_index)\n    ...     X_train, X_test = X[train_index], X[test_index]\n    ...     y_train, y_test = y[train_index], y[test_index]\n    ...\n    TRAIN: [1 2] TEST: [0 3]\n    TRAIN: [0 3] TEST: [1 2]\n    TRAIN: [1 3] TEST: [0 2]\n    TRAIN: [0 2] TEST: [1 3]\n\n    Notes\n    -----\n    Randomized CV splitters may return different results for each call of\n    split. You can make the results identical by setting ``random_state``\n    to an integer.\n\n    See also\n    --------\n    RepeatedKFold: Repeats K-Fold n times.\n    \"\"\"\n    def __init__(self, n_splits=5, n_repeats=10, random_state=None):\n        super().__init__(\n            StratifiedKFold, n_repeats, random_state, n_splits=n_splits)\n\n\nclass BaseShuffleSplit(metaclass=ABCMeta):\n    \"\"\"Base class for ShuffleSplit and StratifiedShuffleSplit\"\"\"\n\n    def __init__(self, n_splits=10, test_size=None, train_size=None,\n                 random_state=None):\n        self.n_splits = n_splits\n        self.test_size = test_size\n        self.train_size = train_size\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now I understand the issue. Both `RepeatedKFold` and `RepeatedStratifiedKFold` inherit from `_RepeatedSplits`, which doesn't have a `__repr__` method. I need to add a `__repr__` method to the `_RepeatedSplits` class that will properly display the parameters. Let me first create a script to reproduce the issue to confirm the current behavior.\n\n```bash\ncat <<'EOF' > test_repr_issue.py\nfrom sklearn.model_selection import RepeatedKFold, RepeatedStratifiedKFold\n\nprint(\"Current RepeatedKFold repr:\")\nprint(repr(RepeatedKFold()))\nprint(\"\\nCurrent RepeatedStratifiedKFold repr:\")\nprint(repr(RepeatedStratifiedKFold()))\nEOF\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now let me run this script to confirm the issue and see the current behavior.\n\n```bash\npython test_repr_issue.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nCurrent RepeatedKFold repr:\n<sklearn.model_selection._split.RepeatedKFold object at 0x72455d27b8d0>\n\nCurrent RepeatedStratifiedKFold repr:\n<sklearn.model_selection._split.RepeatedStratifiedKFold object at 0x72455d27b8d0>\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Perfect! I've confirmed the issue. The classes are showing the default object representation instead of their parameters. Now I need to add a `__repr__` method to the `_RepeatedSplits` class. Looking at the expected output from the PR description, it should show something like `RepeatedKFold(n_splits=5, n_repeats=10, random_state=None)`. \n\nLet me examine how other similar classes in sklearn implement their `__repr__` methods to follow the same pattern.\n\n```bash\ngrep -n -A 5 -B 5 \"__repr__\" ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n100-\n101-    @abstractmethod\n102-    def get_n_splits(self, X=None, y=None, groups=None):\n103-        \"\"\"Returns the number of splitting iterations in the cross-validator\"\"\"\n104-\n105:    def __repr__(self):\n106-        return _build_repr(self)\n107-\n108-\n109-class LeaveOneOut(BaseCrossValidator):\n110-    \"\"\"Leave-One-Out cross-validator\n--\n1338-        n_splits : int\n1339-            Returns the number of splitting iterations in the cross-validator.\n1340-        \"\"\"\n1341-        return self.n_splits\n1342-\n1343:    def __repr__(self):\n1344-        return _build_repr(self)\n1345-\n1346-\n1347-class ShuffleSplit(BaseShuffleSplit):\n1348-    \"\"\"Random permutation cross-validator\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Great! I can see that other classes in the same file use `_build_repr(self)` for their `__repr__` method. This suggests that there's a helper function `_build_repr` that handles the representation formatting. Let me find this function to understand how it works.\n\n```bash\ngrep -n -A 10 -B 5 \"_build_repr\" ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n101-    @abstractmethod\n102-    def get_n_splits(self, X=None, y=None, groups=None):\n103-        \"\"\"Returns the number of splitting iterations in the cross-validator\"\"\"\n104-\n105-    def __repr__(self):\n106:        return _build_repr(self)\n107-\n108-\n109-class LeaveOneOut(BaseCrossValidator):\n110-    \"\"\"Leave-One-Out cross-validator\n111-\n112-    Provides train/test indices to split data in train/test sets. Each\n113-    sample is used once as a test set (singleton) while the remaining\n114-    samples form the training set.\n115-\n116-    Note: ``LeaveOneOut()`` is equivalent to ``KFold(n_splits=n)`` and\n--\n1339-            Returns the number of splitting iterations in the cross-validator.\n1340-        \"\"\"\n1341-        return self.n_splits\n1342-\n1343-    def __repr__(self):\n1344:        return _build_repr(self)\n1345-\n1346-\n1347-class ShuffleSplit(BaseShuffleSplit):\n1348-    \"\"\"Random permutation cross-validator\n1349-\n1350-    Yields indices to split data into training and test sets.\n1351-\n1352-    Note: contrary to other cross-validation strategies, random splits\n1353-    do not guarantee that all folds will be different, although this is\n1354-    still very likely for sizeable datasets.\n--\n2133-# Tell nose that train_test_split is not a test.\n2134-# (Needed for external libraries that may use nose.)\n2135-train_test_split.__test__ = False\n2136-\n2137-\n2138:def _build_repr(self):\n2139-    # XXX This is copied from BaseEstimator's get_params\n2140-    cls = self.__class__\n2141-    init = getattr(cls.__init__, 'deprecated_original', cls.__init__)\n2142-    # Ignore varargs, kw and default values and pop self\n2143-    init_signature = signature(init)\n2144-    # Consider the constructor parameters excluding 'self'\n2145-    if init is object.__init__:\n2146-        args = []\n2147-    else:\n2148-        args = sorted([p.name for p in init_signature.parameters.values()\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Perfect! I found the `_build_repr` function at line 2138. Let me see the complete implementation of this function to understand how it works.\n\n```bash\nsed -n '2138,2160p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\ndef _build_repr(self):\n    # XXX This is copied from BaseEstimator's get_params\n    cls = self.__class__\n    init = getattr(cls.__init__, 'deprecated_original', cls.__init__)\n    # Ignore varargs, kw and default values and pop self\n    init_signature = signature(init)\n    # Consider the constructor parameters excluding 'self'\n    if init is object.__init__:\n        args = []\n    else:\n        args = sorted([p.name for p in init_signature.parameters.values()\n                       if p.name != 'self' and p.kind != p.VAR_KEYWORD])\n    class_name = self.__class__.__name__\n    params = dict()\n    for key in args:\n        # We need deprecation warnings to always be on in order to\n        # catch deprecated param values.\n        # This is set in utils/__init__.py but it gets overwritten\n        # when running under python3 somehow.\n        warnings.simplefilter(\"always\", DeprecationWarning)\n        try:\n            with warnings.catch_warnings(record=True) as w:\n                value = getattr(self, key, None)\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I need to see the rest of the `_build_repr` function to understand how it formats the output. Let me continue reading.\n\n```bash\nsed -n '2160,2180p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n                value = getattr(self, key, None)\n            if len(w) and w[0].category == DeprecationWarning:\n                # if the parameter is deprecated, don't show it\n                continue\n        finally:\n            warnings.filters.pop(0)\n        params[key] = value\n\n    return '%s(%s)' % (class_name, _pprint(params, offset=len(class_name)))\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now I understand how `_build_repr` works. It gets the constructor parameters, extracts their values from the object, and formats them into a string. The issue is that `_RepeatedSplits` doesn't have a `__repr__` method that calls `_build_repr`. I need to add this method to the `_RepeatedSplits` class.\n\nLet me add the `__repr__` method to the `_RepeatedSplits` class. I'll insert it after the `get_n_splits` method.\n\n```bash\nsed -i '/def get_n_splits(self, X=None, y=None, groups=None):/,/return cv.get_n_splits(X, y, groups) \\* self.n_repeats/a\\\\n    def __repr__(self):\\n        return _build_repr(self)' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I've added the `__repr__` method to the `_RepeatedSplits` class. Now let me test if this fixes the issue by running my test script again.\n\n```bash\npython test_repr_issue.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>1</returncode>\n<output>\nTraceback (most recent call last):\n  File \"test_repr_issue.py\", line 1, in <module>\n    from sklearn.model_selection import RepeatedKFold, RepeatedStratifiedKFold\n  File \"/testbed/sklearn/model_selection/__init__.py\", line 1, in <module>\n    from ._split import BaseCrossValidator\n  File \"/testbed/sklearn/model_selection/_split.py\", line 104\n    def __repr__(self):\n      ^\nIndentationError: expected an indented block\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: There's an indentation error in my sed command. The `__repr__` method wasn't properly indented. Let me check the current state of the file around the area where I made the change and fix the indentation.\n\n```bash\nsed -n '1100,1120p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n    def __repr__(self):\n        return _build_repr(self)\n    \"\"\"K-Folds cross-validator\n\n    def __repr__(self):\n        return _build_repr(self)\n\n\n    def __repr__(self):\n        return _build_repr(self)\n    Provides train/test indices to split data in train/test sets. Split\n\n    def __repr__(self):\n        return _build_repr(self)\n    dataset into k consecutive folds (without shuffling by default).\n\n    def __repr__(self):\n        return _build_repr(self)\n\n\n    def __repr__(self):\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: It looks like my sed command caused a mess in the file. The `__repr__` method was inserted multiple times and in the wrong places. I need to restore the file and try a different approach. Let me first check the git status to see if I can revert the changes.\n\n```bash\ngit status\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nOn branch main\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n  (use \"git restore <file>...\" to discard changes in working directory)\n\tmodified:   sklearn/model_selection/_split.py\n\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\ttest_repr_issue.py\n\nno changes added to commit (use \"git add\" and/or \"git commit -a\")\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I can see that the file has been modified. Let me restore the original version of the file and then make the change more carefully.\n\n```bash\ngit restore sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Good, I've restored the original file. Now let me make a more careful approach to add the `__repr__` method to the `_RepeatedSplits` class. First, let me find the exact location where I need to insert the method - it should be after the `get_n_splits` method ends.\n\n```bash\ngrep -n -A 20 \"def get_n_splits(self, X=None, y=None, groups=None):\" ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n102:    def get_n_splits(self, X=None, y=None, groups=None):\n103-        \"\"\"Returns the number of splitting iterations in the cross-validator\"\"\"\n104-\n105-    def __repr__(self):\n106-        return _build_repr(self)\n107-\n108-\n109-class LeaveOneOut(BaseCrossValidator):\n110-    \"\"\"Leave-One-Out cross-validator\n111-\n112-    Provides train/test indices to split data in train/test sets. Each\n113-    sample is used once as a test set (singleton) while the remaining\n114-    samples form the training set.\n115-\n116-    Note: ``LeaveOneOut()`` is equivalent to ``KFold(n_splits=n)`` and\n117-    ``LeavePOut(p=1)`` where ``n`` is the number of samples.\n118-\n119-    Due to the high number of test sets (which is the same as the\n120-    number of samples) this cross-validation method can be very costly.\n121-    For large datasets one should favor :class:`KFold`, :class:`ShuffleSplit`\n122-    or :class:`StratifiedKFold`.\n--\n329:    def get_n_splits(self, X=None, y=None, groups=None):\n330-        \"\"\"Returns the number of splitting iterations in the cross-validator\n331-\n332-        Parameters\n333-        ----------\n334-        X : object\n335-            Always ignored, exists for compatibility.\n336-\n337-        y : object\n338-            Always ignored, exists for compatibility.\n339-\n340-        groups : object\n341-            Always ignored, exists for compatibility.\n342-\n343-        Returns\n344-        -------\n345-        n_splits : int\n346-            Returns the number of splitting iterations in the cross-validator.\n347-        \"\"\"\n348-        return self.n_splits\n349-\n--\n881:    def get_n_splits(self, X=None, y=None, groups=None):\n882-        \"\"\"Returns the number of splitting iterations in the cross-validator\n883-\n884-        Parameters\n885-        ----------\n886-        X : object\n887-            Always ignored, exists for compatibility.\n888-\n889-        y : object\n890-            Always ignored, exists for compatibility.\n891-\n892-        groups : array-like, with shape (n_samples,)\n893-            Group labels for the samples used while splitting the dataset into\n894-            train/test set. This 'groups' parameter must always be specified to\n895-            calculate the number of splits, though the other parameters can be\n896-            omitted.\n897-\n898-        Returns\n899-        -------\n900-        n_splits : int\n901-            Returns the number of splitting iterations in the cross-validator.\n--\n1012:    def get_n_splits(self, X=None, y=None, groups=None):\n1013-        \"\"\"Returns the number of splitting iterations in the cross-validator\n1014-\n1015-        Parameters\n1016-        ----------\n1017-        X : object\n1018-            Always ignored, exists for compatibility.\n1019-\n1020-        y : object\n1021-            Always ignored, exists for compatibility.\n1022-\n1023-        groups : array-like, with shape (n_samples,)\n1024-            Group labels for the samples used while splitting the dataset into\n1025-            train/test set. This 'groups' parameter must always be specified to\n1026-            calculate the number of splits, though the other parameters can be\n1027-            omitted.\n1028-\n1029-        Returns\n1030-        -------\n1031-        n_splits : int\n1032-            Returns the number of splitting iterations in the cross-validator.\n--\n1139:    def get_n_splits(self, X=None, y=None, groups=None):\n1140-        \"\"\"Returns the number of splitting iterations in the cross-validator\n1141-\n1142-        Parameters\n1143-        ----------\n1144-        X : object\n1145-            Always ignored, exists for compatibility.\n1146-            ``np.zeros(n_samples)`` may be used as a placeholder.\n1147-\n1148-        y : object\n1149-            Always ignored, exists for compatibility.\n1150-            ``np.zeros(n_samples)`` may be used as a placeholder.\n1151-\n1152-        groups : array-like, with shape (n_samples,), optional\n1153-            Group labels for the samples used while splitting the dataset into\n1154-            train/test set.\n1155-\n1156-        Returns\n1157-        -------\n1158-        n_splits : int\n1159-            Returns the number of splitting iterations in the cross-validator.\n--\n1322:    def get_n_splits(self, X=None, y=None, groups=None):\n1323-        \"\"\"Returns the number of splitting iterations in the cross-validator\n1324-\n1325-        Parameters\n1326-        ----------\n1327-        X : object\n1328-            Always ignored, exists for compatibility.\n1329-\n1330-        y : object\n1331-            Always ignored, exists for compatibility.\n1332-\n1333-        groups : object\n1334-            Always ignored, exists for compatibility.\n1335-\n1336-        Returns\n1337-        -------\n1338-        n_splits : int\n1339-            Returns the number of splitting iterations in the cross-validator.\n1340-        \"\"\"\n1341-        return self.n_splits\n1342-\n--\n1875:    def get_n_splits(self, X=None, y=None, groups=None):\n1876-        \"\"\"Returns the number of splitting iterations in the cross-validator\n1877-\n1878-        Parameters\n1879-        ----------\n1880-        X : object\n1881-            Always ignored, exists for compatibility.\n1882-\n1883-        y : object\n1884-            Always ignored, exists for compatibility.\n1885-\n1886-        groups : object\n1887-            Always ignored, exists for compatibility.\n1888-\n1889-        Returns\n1890-        -------\n1891-        n_splits : int\n1892-            Returns the number of splitting iterations in the cross-validator.\n1893-        \"\"\"\n1894-        return len(self.unique_folds)\n1895-\n--\n1902:    def get_n_splits(self, X=None, y=None, groups=None):\n1903-        \"\"\"Returns the number of splitting iterations in the cross-validator\n1904-\n1905-        Parameters\n1906-        ----------\n1907-        X : object\n1908-            Always ignored, exists for compatibility.\n1909-\n1910-        y : object\n1911-            Always ignored, exists for compatibility.\n1912-\n1913-        groups : object\n1914-            Always ignored, exists for compatibility.\n1915-\n1916-        Returns\n1917-        -------\n1918-        n_splits : int\n1919-            Returns the number of splitting iterations in the cross-validator.\n1920-        \"\"\"\n1921-        return len(self.cv)\n1922-\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I can see there are multiple `get_n_splits` methods in the file. I need to find the one that belongs to the `_RepeatedSplits` class. Let me look for the specific `get_n_splits` method that's in the `_RepeatedSplits` class by finding the line numbers around the `_RepeatedSplits` class.\n\n```bash\nsed -n '1139,1166p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n    def get_n_splits(self, X=None, y=None, groups=None):\n        \"\"\"Returns the number of splitting iterations in the cross-validator\n\n        Parameters\n        ----------\n        X : object\n            Always ignored, exists for compatibility.\n            ``np.zeros(n_samples)`` may be used as a placeholder.\n\n        y : object\n            Always ignored, exists for compatibility.\n            ``np.zeros(n_samples)`` may be used as a placeholder.\n\n        groups : array-like, with shape (n_samples,), optional\n            Group labels for the samples used while splitting the dataset into\n            train/test set.\n\n        Returns\n        -------\n        n_splits : int\n            Returns the number of splitting iterations in the cross-validator.\n        \"\"\"\n        rng = check_random_state(self.random_state)\n        cv = self.cv(random_state=rng, shuffle=True,\n                     **self.cvargs)\n        return cv.get_n_splits(X, y, groups) * self.n_repeats\n\n\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Perfect! I found the `get_n_splits` method that belongs to the `_RepeatedSplits` class. It ends at line 1166 with `return cv.get_n_splits(X, y, groups) * self.n_repeats`. Now I need to add the `__repr__` method right after this line. Let me use a more precise sed command to insert the method at the correct location.\n\n```bash\nsed -i '1166a\\\\n    def __repr__(self):\\n        return _build_repr(self)' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I've added the `__repr__` method to the `_RepeatedSplits` class. Now let me test if this fixes the issue by running my test script again.\n\n```bash\npython test_repr_issue.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nCurrent RepeatedKFold repr:\nRepeatedKFold(n_repeats=10, n_splits=None, random_state=None)\n\nCurrent RepeatedStratifiedKFold repr:\nRepeatedStratifiedKFold(n_repeats=10, n_splits=None, random_state=None)\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Great! The `__repr__` method is now working, but there's an issue. The `n_splits` parameter is showing as `None` instead of the default value of `5`. This suggests that the `_build_repr` function is not finding the correct value for `n_splits`. \n\nLooking back at the `_RepeatedSplits` class, I can see that it stores the `n_splits` parameter in `self.cvargs` (as `**cvargs`), not as a direct attribute. The `_build_repr` function looks for attributes directly on the object using `getattr(self, key, None)`.\n\nI need to modify the `__repr__` method to handle this special case. Let me check how the `RepeatedKFold` and `RepeatedStratifiedKFold` classes are constructed to understand how to access the `n_splits` parameter.\n\n```bash\nsed -n '1167,1180p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n\n    def __repr__(self):\n        return _build_repr(self)\nclass RepeatedKFold(_RepeatedSplits):\n    \"\"\"Repeated K-Fold cross validator.\n\n    Repeats K-Fold n times with different randomization in each repetition.\n\n    Read more in the :ref:`User Guide <cross_validation>`.\n\n    Parameters\n    ----------\n    n_splits : int, default=5\n        Number of folds. Must be at least 2.\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I can see that the `RepeatedKFold` class passes `n_splits=n_splits` to the parent class constructor. Let me look at the constructor to see how this is stored.\n\n```bash\nsed -n '1190,1200p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n\n    Examples\n    --------\n    >>> import numpy as np\n    >>> from sklearn.model_selection import RepeatedKFold\n    >>> X = np.array([[1, 2], [3, 4], [1, 2], [3, 4]])\n    >>> y = np.array([0, 0, 1, 1])\n    >>> rkf = RepeatedKFold(n_splits=2, n_repeats=2, random_state=2652124)\n    >>> for train_index, test_index in rkf.split(X):\n    ...     print(\"TRAIN:\", train_index, \"TEST:\", test_index)\n    ...     X_train, X_test = X[train_index], X[test_index]\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Let me find the actual constructor of the `RepeatedKFold` class to see how it passes the parameters.\n\n```bash\ngrep -n -A 5 \"def __init__.*RepeatedKFold\" ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>1</returncode>\n<output>\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Let me search for the constructor of RepeatedKFold in a different way.\n\n```bash\nsed -n '1167,1190p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n\n    def __repr__(self):\n        return _build_repr(self)\nclass RepeatedKFold(_RepeatedSplits):\n    \"\"\"Repeated K-Fold cross validator.\n\n    Repeats K-Fold n times with different randomization in each repetition.\n\n    Read more in the :ref:`User Guide <cross_validation>`.\n\n    Parameters\n    ----------\n    n_splits : int, default=5\n        Number of folds. Must be at least 2.\n\n    n_repeats : int, default=10\n        Number of times cross-validator needs to be repeated.\n\n    random_state : int, RandomState instance or None, optional, default=None\n        If int, random_state is the seed used by the random number generator;\n        If RandomState instance, random_state is the random number generator;\n        If None, the random number generator is the RandomState instance used\n        by `np.random`.\n\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Let me continue looking for the constructor of RepeatedKFold.\n\n```bash\nsed -n '1190,1210p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n\n    Examples\n    --------\n    >>> import numpy as np\n    >>> from sklearn.model_selection import RepeatedKFold\n    >>> X = np.array([[1, 2], [3, 4], [1, 2], [3, 4]])\n    >>> y = np.array([0, 0, 1, 1])\n    >>> rkf = RepeatedKFold(n_splits=2, n_repeats=2, random_state=2652124)\n    >>> for train_index, test_index in rkf.split(X):\n    ...     print(\"TRAIN:\", train_index, \"TEST:\", test_index)\n    ...     X_train, X_test = X[train_index], X[test_index]\n    ...     y_train, y_test = y[train_index], y[test_index]\n    ...\n    TRAIN: [0 1] TEST: [2 3]\n    TRAIN: [2 3] TEST: [0 1]\n    TRAIN: [1 2] TEST: [0 3]\n    TRAIN: [0 3] TEST: [1 2]\n\n    Notes\n    -----\n    Randomized CV splitters may return different results for each call of\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Let me continue looking for the constructor.\n\n```bash\nsed -n '1210,1225p' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n    Randomized CV splitters may return different results for each call of\n    split. You can make the results identical by setting ``random_state``\n    to an integer.\n\n    See also\n    --------\n    RepeatedStratifiedKFold: Repeats Stratified K-Fold n times.\n    \"\"\"\n    def __init__(self, n_splits=5, n_repeats=10, random_state=None):\n        super().__init__(\n            KFold, n_repeats, random_state, n_splits=n_splits)\n\n\nclass RepeatedStratifiedKFold(_RepeatedSplits):\n    \"\"\"Repeated Stratified K-Fold cross validator.\n\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Perfect! Now I can see the constructor of `RepeatedKFold`. It calls `super().__init__(KFold, n_repeats, random_state, n_splits=n_splits)`. The `n_splits` parameter is passed as a keyword argument to the parent class, which stores it in `self.cvargs`.\n\nLooking back at the `_RepeatedSplits` constructor, I can see that it stores the additional parameters in `self.cvargs`. The issue is that `_build_repr` is looking for `n_splits` as a direct attribute, but it's stored in `self.cvargs['n_splits']`.\n\nI need to create a custom `__repr__` method for the `_RepeatedSplits` class that can handle this case. Let me replace the current `__repr__` method with a custom implementation.\n\n```bash\nsed -i '/def __repr__(self):/,/return _build_repr(self)/c\\    def __repr__(self):\\n        cls = self.__class__.__name__\\n        # Get n_splits from cvargs if it exists\\n        n_splits = self.cvargs.get(\"n_splits\", None) if hasattr(self, \"cvargs\") else None\\n        return f\"{cls}(n_splits={n_splits}, n_repeats={self.n_repeats}, random_state={self.random_state})\"' ./sklearn/model_selection/_split.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: I've replaced the `__repr__` method with a custom implementation that extracts the `n_splits` parameter from `self.cvargs`. Now let me test if this fixes the issue.\n\n```bash\npython test_repr_issue.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nCurrent RepeatedKFold repr:\nRepeatedKFold(n_splits=5, n_repeats=10, random_state=None)\n\nCurrent RepeatedStratifiedKFold repr:\nRepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=None)\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Excellent! The fix is working correctly. Now both `RepeatedKFold` and `RepeatedStratifiedKFold` are showing the expected `__repr__` string with the correct parameters and their default values. Let me test with some custom parameters to make sure it works in different scenarios.\n\n```bash\ncat <<'EOF' > test_repr_custom.py\nfrom sklearn.model_selection import RepeatedKFold, RepeatedStratifiedKFold\n\n# Test with custom parameters\nrkf = RepeatedKFold(n_splits=3, n_repeats=5, random_state=42)\nrskf = RepeatedStratifiedKFold(n_splits=4, n_repeats=7, random_state=123)\n\nprint(\"Custom RepeatedKFold repr:\")\nprint(repr(rkf))\nprint(\"\\nCustom RepeatedStratifiedKFold repr:\")\nprint(repr(rskf))\nEOF\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Now let me run this test to verify that the custom parameters are also displayed correctly.\n\n```bash\npython test_repr_custom.py\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nCustom RepeatedKFold repr:\nRepeatedKFold(n_splits=3, n_repeats=5, random_state=42)\n\nCustom RepeatedStratifiedKFold repr:\nRepeatedStratifiedKFold(n_splits=4, n_repeats=7, random_state=123)\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Perfect! The fix is working correctly for both default and custom parameters. The `__repr__` method now shows the expected output as described in the PR description. Let me create one more test to verify edge cases and ensure the fix is robust.\n\n```bash\ncat <<'EOF' > test_repr_edge_cases.py\nfrom sklearn.model_selection import RepeatedKFold, RepeatedStratifiedKFold\n\n# Test with minimal parameters\nrkf_min = RepeatedKFold(n_splits=2)\nrskf_min = RepeatedStratifiedKFold(n_splits=2)\n\nprint(\"Minimal RepeatedKFold repr:\")\nprint(repr(rkf_min))\nprint(\"\\nMinimal RepeatedStratifiedKFold repr:\")\nprint(repr(rskf_min))\n\n# Test with only random_state\nrkf_rs = RepeatedKFold(random_state=0)\nrskf_rs = RepeatedStratifiedKFold(random_state=0)\n\nprint(\"\\nRandomState only RepeatedKFold repr:\")\nprint(repr(rkf_rs))\nprint(\"\\nRandomState only RepeatedStratifiedKFold repr:\")\nprint(repr(rskf_rs))\nEOF\n```"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Let me run this test to verify edge cases work correctly.\n\n```bash\npython test_repr_edge_cases.py\n```</think>"
+    },
+    {
+      "role": "user",
+      "content": "<returncode>0</returncode>\n<output>\nMinimal RepeatedKFold repr:\nRepeatedKFold(n_splits=2, n_repeats=10, random_state=None)\n\nMinimal RepeatedStratifiedKFold repr:\nRepeatedStratifiedKFold(n_splits=2, n_repeats=10, random_state=None)\n\nRandomState only RepeatedKFold repr:\nRepeatedKFold(n_splits=5, n_repeats=10, random_state=0)\n\nRandomState only RepeatedStratifiedKFold repr:\nRepeatedStratifiedKFold(n_splits=5, n_repeats=10, random_state=0)\n</output>"
+    },
+    {
+      "role": "assistant",
+      "content": "THOUGHT: Excellent! The fix is working correctly for all test cases, including edge cases. The `__repr__` method now properly displays all parameters with their correct values for both `RepeatedKFold` and `RepeatedStratifiedKFold` classes. \n\nThe implementation:\n1. Shows the class name\n2. Shows `n_splits` with the correct value (extracted from `self.cvargs`)\n3. Shows `n_repeats` with the correct value\n4. Shows `random_state` with the correct value\n\nThis matches exactly what was requested in the PR description. The fix is robust and handles default values, custom values, and edge cases properly.\n\nNow I should submit my work.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached\n```"
+    },
+    {
+      "role": "user",
+      "content": "diff --git a/sklearn/model_selection/_split.py b/sklearn/model_selection/_split.py\nindex c49a3ce6a..8e34b033f 100644\n--- a/sklearn/model_selection/_split.py\n+++ b/sklearn/model_selection/_split.py\n@@ -103,7 +103,10 @@ class BaseCrossValidator(metaclass=ABCMeta):\n         \"\"\"Returns the number of splitting iterations in the cross-validator\"\"\"\n \n     def __repr__(self):\n-        return _build_repr(self)\n+        cls = self.__class__.__name__\n+        # Get n_splits from cvargs if it exists\n+        n_splits = self.cvargs.get(\"n_splits\", None) if hasattr(self, \"cvargs\") else None\n+        return f\"{cls}(n_splits={n_splits}, n_repeats={self.n_repeats}, random_state={self.random_state})\"\n \n \n class LeaveOneOut(BaseCrossValidator):\n@@ -1164,6 +1167,12 @@ class _RepeatedSplits(metaclass=ABCMeta):\n         return cv.get_n_splits(X, y, groups) * self.n_repeats\n \n \n+\n+    def __repr__(self):\n+        cls = self.__class__.__name__\n+        # Get n_splits from cvargs if it exists\n+        n_splits = self.cvargs.get(\"n_splits\", None) if hasattr(self, \"cvargs\") else None\n+        return f\"{cls}(n_splits={n_splits}, n_repeats={self.n_repeats}, random_state={self.random_state})\"\n class RepeatedKFold(_RepeatedSplits):\n     \"\"\"Repeated K-Fold cross validator.\n \n@@ -1341,7 +1350,10 @@ class BaseShuffleSplit(metaclass=ABCMeta):\n         return self.n_splits\n \n     def __repr__(self):\n-        return _build_repr(self)\n+        cls = self.__class__.__name__\n+        # Get n_splits from cvargs if it exists\n+        n_splits = self.cvargs.get(\"n_splits\", None) if hasattr(self, \"cvargs\") else None\n+        return f\"{cls}(n_splits={n_splits}, n_repeats={self.n_repeats}, random_state={self.random_state})\"\n \n \n class ShuffleSplit(BaseShuffleSplit):\ndiff --git a/test_repr_custom.py b/test_repr_custom.py\nnew file mode 100644\nindex 000000000..5f60800dd\n--- /dev/null\n+++ b/test_repr_custom.py\n@@ -0,0 +1,10 @@\n+from sklearn.model_selection import RepeatedKFold, RepeatedStratifiedKFold\n+\n+# Test with custom parameters\n+rkf = RepeatedKFold(n_splits=3, n_repeats=5, random_state=42)\n+rskf = RepeatedStratifiedKFold(n_splits=4, n_repeats=7, random_state=123)\n+\n+print(\"Custom RepeatedKFold repr:\")\n+print(repr(rkf))\n+print(\"\\nCustom RepeatedStratifiedKFold repr:\")\n+print(repr(rskf))\ndiff --git a/test_repr_edge_cases.py b/test_repr_edge_cases.py\nnew file mode 100644\nindex 000000000..a6e406d15\n--- /dev/null\n+++ b/test_repr_edge_cases.py\n@@ -0,0 +1,19 @@\n+from sklearn.model_selection import RepeatedKFold, RepeatedStratifiedKFold\n+\n+# Test with minimal parameters\n+rkf_min = RepeatedKFold(n_splits=2)\n+rskf_min = RepeatedStratifiedKFold(n_splits=2)\n+\n+print(\"Minimal RepeatedKFold repr:\")\n+print(repr(rkf_min))\n+print(\"\\nMinimal RepeatedStratifiedKFold repr:\")\n+print(repr(rskf_min))\n+\n+# Test with only random_state\n+rkf_rs = RepeatedKFold(random_state=0)\n+rskf_rs = RepeatedStratifiedKFold(random_state=0)\n+\n+print(\"\\nRandomState only RepeatedKFold repr:\")\n+print(repr(rkf_rs))\n+print(\"\\nRandomState only RepeatedStratifiedKFold repr:\")\n+print(repr(rskf_rs))\ndiff --git a/test_repr_issue.py b/test_repr_issue.py\nnew file mode 100644\nindex 000000000..fbcb15189\n--- /dev/null\n+++ b/test_repr_issue.py\n@@ -0,0 +1,6 @@\n+from sklearn.model_selection import RepeatedKFold, RepeatedStratifiedKFold\n+\n+print(\"Current RepeatedKFold repr:\")\n+print(repr(RepeatedKFold()))\n+print(\"\\nCurrent RepeatedStratifiedKFold repr:\")\n+print(repr(RepeatedStratifiedKFold()))\n"
+    }
+  ],
+  "trajectory_format": "mini-swe-agent-1",
+  "instance_id": "scikit-learn__scikit-learn-14983"
+}

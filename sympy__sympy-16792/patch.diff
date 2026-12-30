@@ -1,0 +1,372 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..3000c8bf20
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,59 @@
++from sympy.utilities.autowrap import autowrap
++from sympy import MatrixSymbol
++import numpy as np
++
++print("=== Comprehensive test for the autowrap cython backend fix ===")
++
++print("\n1. Testing the original issue case (2x1 matrix, expr doesn't use it):")
++x = MatrixSymbol('x', 2, 1)
++expr = 1.0
++f = autowrap(expr, args=(x,), backend='cython')
++try:
++    result = f(np.array([[1.0, 2.0]]))
++    print(f"   Success! Result: {result}")
++except Exception as e:
++    print(f"   Error: {e}")
++
++print("\n2. Testing with 3x2 matrix, expr doesn't use it:")
++y = MatrixSymbol('y', 3, 2)
++expr = 42.0
++f = autowrap(expr, args=(y,), backend='cython')
++try:
++    result = f(np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]))
++    print(f"   Success! Result: {result}")
++except Exception as e:
++    print(f"   Error: {e}")
++
++print("\n3. Testing with multiple array arguments, expr doesn't use them:")
++a = MatrixSymbol('a', 2, 1)
++b = MatrixSymbol('b', 3, 3)
++expr = 3.14
++f = autowrap(expr, args=(a, b), backend='cython')
++try:
++    result = f(np.array([[1.0, 2.0]]), np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]))
++    print(f"   Success! Result: {result}")
++except Exception as e:
++    print(f"   Error: {e}")
++
++print("\n4. Testing mixed case: one array used, one not used:")
++x = MatrixSymbol('x', 2, 1)
++y = MatrixSymbol('y', 2, 1)
++expr = x[0,0]  # only uses x, not y
++f = autowrap(expr, args=(x, y), backend='cython')
++try:
++    result = f(np.array([[1.0, 2.0]]), np.array([[3.0, 4.0]]))
++    print(f"   Success! Result: {result}")
++except Exception as e:
++    print(f"   Error: {e}")
++
++print("\n5. Testing the original working case (expr depends on array):")
++x = MatrixSymbol('x', 2, 1)
++expr = x[0,0]
++f = autowrap(expr, args=(x,), backend='cython')
++try:
++    result = f(np.array([[1.0, 2.0]]))
++    print(f"   Success! Result: {result}")
++except Exception as e:
++    print(f"   Error: {e}")
++
++print("\n=== All tests completed ===")
+diff --git a/debug_routine.py b/debug_routine.py
+new file mode 100644
+index 0000000000..67c6c18c99
+--- /dev/null
++++ b/debug_routine.py
+@@ -0,0 +1,32 @@
++from sympy.utilities.codegen import make_routine, CCodeGen
++from sympy import MatrixSymbol
++import sympy
++
++print("Testing make_routine with MatrixSymbol that doesn't appear in expression...")
++
++x = MatrixSymbol('x', 2, 1)
++expr = 1.0
++
++print(f"x is MatrixSymbol: {isinstance(x, MatrixSymbol)}")
++print(f"x.shape: {x.shape}")
++
++# Create a C code generator
++code_gen = CCodeGen()
++
++# Let's manually step through the routine method logic
++expressions = sympy.Tuple(expr)
++symbols = expressions.free_symbols - set()
++print(f"symbols: {symbols}")
++print(f"type of x in symbols: {type(list(symbols)[0])}")
++
++# Create the routine
++routine = code_gen.routine('test', expr, argument_sequence=(x,))
++
++print(f"Routine name: {routine.name}")
++print(f"Routine arguments: {len(routine.arguments)}")
++for i, arg in enumerate(routine.arguments):
++    print(f"  Arg {i}: name={arg.name}, type={type(arg)}, dimensions={getattr(arg, 'dimensions', 'None')}")
++
++# Test the prototype
++prototype = code_gen.get_prototype(routine)
++print(f"Generated prototype: {prototype}")
+diff --git a/debug_routine_fixed.py b/debug_routine_fixed.py
+new file mode 100644
+index 0000000000..bbc5e657b0
+--- /dev/null
++++ b/debug_routine_fixed.py
+@@ -0,0 +1,26 @@
++from sympy.utilities.codegen import make_routine, CCodeGen
++from sympy import MatrixSymbol
++import sympy
++
++print("Testing make_routine with MatrixSymbol that doesn't appear in expression...")
++
++x = MatrixSymbol('x', 2, 1)
++expr = 1.0
++
++print(f"x is MatrixSymbol: {isinstance(x, MatrixSymbol)}")
++print(f"x.shape: {x.shape}")
++
++# Create a C code generator
++code_gen = CCodeGen()
++
++# Create the routine
++routine = code_gen.routine('test', expr, argument_sequence=(x,))
++
++print(f"Routine name: {routine.name}")
++print(f"Routine arguments: {len(routine.arguments)}")
++for i, arg in enumerate(routine.arguments):
++    print(f"  Arg {i}: name={arg.name}, type={type(arg)}, dimensions={getattr(arg, 'dimensions', 'None')}")
++
++# Test the prototype
++prototype = code_gen.get_prototype(routine)
++print(f"Generated prototype: {prototype}")
+diff --git a/debug_test.py b/debug_test.py
+new file mode 100644
+index 0000000000..0515874862
+--- /dev/null
++++ b/debug_test.py
+@@ -0,0 +1,22 @@
++from sympy.utilities.codegen import make_routine, CCodeGen
++from sympy import MatrixSymbol
++
++print("Testing make_routine with MatrixSymbol that doesn't appear in expression...")
++
++x = MatrixSymbol('x', 2, 1)
++expr = 1.0
++
++# Create a C code generator
++code_gen = CCodeGen()
++
++# Create the routine
++routine = code_gen.routine('test', expr, argument_sequence=(x,))
++
++print(f"Routine name: {routine.name}")
++print(f"Routine arguments: {len(routine.arguments)}")
++for i, arg in enumerate(routine.arguments):
++    print(f"  Arg {i}: name={arg.name}, type={type(arg)}, dimensions={getattr(arg, 'dimensions', 'None')}")
++
++# Test the prototype
++prototype = code_gen.get_prototype(routine)
++print(f"Generated prototype: {prototype}")
+diff --git a/fix_argument_sequence.py b/fix_argument_sequence.py
+new file mode 100644
+index 0000000000..9d10ebbbd0
+--- /dev/null
++++ b/fix_argument_sequence.py
+@@ -0,0 +1,42 @@
++import re
++
++# Read the original file
++with open('./sympy/utilities/codegen.py', 'r') as f:
++    content = f.read()
++
++# Find the problematic code block and replace it
++old_code = """            # create redundant arguments to produce the requested sequence
++            name_arg_dict = {x.name: x for x in arg_list}
++            new_args = []
++            for symbol in argument_sequence:
++                try:
++                    new_args.append(name_arg_dict[symbol])
++                except KeyError:
++                    new_args.append(InputArgument(symbol))
++            arg_list = new_args"""
++
++new_code = """            # create redundant arguments to produce the requested sequence
++            name_arg_dict = {x.name: x for x in arg_list}
++            new_args = []
++            for symbol in argument_sequence:
++                try:
++                    new_args.append(name_arg_dict[symbol])
++                except KeyError:
++                    # Check if symbol is a MatrixSymbol and add dimensions
++                    if isinstance(symbol, MatrixSymbol):
++                        dims = []
++                        for dim in symbol.shape:
++                            dims.append((S.Zero, dim - 1))
++                        new_args.append(InputArgument(symbol, dimensions=dims))
++                    else:
++                        new_args.append(InputArgument(symbol))
++            arg_list = new_args"""
++
++# Replace the old code with the new code
++content = content.replace(old_code, new_code)
++
++# Write the modified content back to the file
++with open('./sympy/utilities/codegen.py', 'w') as f:
++    f.write(content)
++
++print("Fix for argument sequence applied successfully!")
+diff --git a/fix_codegen.py b/fix_codegen.py
+new file mode 100644
+index 0000000000..6cb37fed94
+--- /dev/null
++++ b/fix_codegen.py
+@@ -0,0 +1,40 @@
++import re
++
++# Read the original file
++with open('./sympy/utilities/codegen.py', 'r') as f:
++    content = f.read()
++
++# Find the problematic code block and replace it
++old_code = """        for symbol in sorted(symbols, key=str):
++            if symbol in array_symbols:
++                dims = []
++                array = array_symbols[symbol]
++                for dim in array.shape:
++                    dims.append((S.Zero, dim - 1))
++                metadata = {'dimensions': dims}
++            else:
++                metadata = {}"""
++
++new_code = """        for symbol in sorted(symbols, key=str):
++            if symbol in array_symbols:
++                dims = []
++                array = array_symbols[symbol]
++                for dim in array.shape:
++                    dims.append((S.Zero, dim - 1))
++                metadata = {'dimensions': dims}
++            elif isinstance(symbol, MatrixSymbol):
++                dims = []
++                for dim in symbol.shape:
++                    dims.append((S.Zero, dim - 1))
++                metadata = {'dimensions': dims}
++            else:
++                metadata = {}"""
++
++# Replace the old code with the new code
++content = content.replace(old_code, new_code)
++
++# Write the modified content back to the file
++with open('./sympy/utilities/codegen.py', 'w') as f:
++    f.write(content)
++
++print("Fix applied successfully!")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..157036fc6b
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,29 @@
++from sympy.utilities.autowrap import autowrap
++from sympy import MatrixSymbol
++import numpy as np
++
++print("Testing the issue with autowrap cython backend...")
++
++x = MatrixSymbol('x', 2, 1)
++expr = 1.0
++f = autowrap(expr, args=(x,), backend='cython')
++
++try:
++    result = f(np.array([[1.0, 2.0]]))
++    print(f"Success! Result: {result}")
++except Exception as e:
++    print(f"Error: {e}")
++    print(f"Error type: {type(e)}")
++
++print("\nTesting the working case where expr depends on x...")
++
++x = MatrixSymbol('x', 2, 1)
++expr = x[0,0]
++f = autowrap(expr, args=(x,), backend='cython')
++
++try:
++    result = f(np.array([[1.0, 2.0]]))
++    print(f"Success! Result: {result}")
++except Exception as e:
++    print(f"Error: {e}")
++    print(f"Error type: {type(e)}")
+diff --git a/sympy/utilities/codegen.py b/sympy/utilities/codegen.py
+index f0befb2bd7..920be73e91 100644
+--- a/sympy/utilities/codegen.py
++++ b/sympy/utilities/codegen.py
+@@ -708,6 +708,11 @@ def routine(self, name, expr, argument_sequence=None, global_vars=None):
+                 for dim in array.shape:
+                     dims.append((S.Zero, dim - 1))
+                 metadata = {'dimensions': dims}
++            elif isinstance(symbol, MatrixSymbol):
++                dims = []
++                for dim in symbol.shape:
++                    dims.append((S.Zero, dim - 1))
++                metadata = {'dimensions': dims}
+             else:
+                 metadata = {}
+ 
+@@ -739,7 +744,14 @@ def routine(self, name, expr, argument_sequence=None, global_vars=None):
+                 try:
+                     new_args.append(name_arg_dict[symbol])
+                 except KeyError:
+-                    new_args.append(InputArgument(symbol))
++                    # Check if symbol is a MatrixSymbol and add dimensions
++                    if isinstance(symbol, MatrixSymbol):
++                        dims = []
++                        for dim in symbol.shape:
++                            dims.append((S.Zero, dim - 1))
++                        new_args.append(InputArgument(symbol, dimensions=dims))
++                    else:
++                        new_args.append(InputArgument(symbol))
+             arg_list = new_args
+ 
+         return Routine(name, arg_list, return_val, local_vars, global_vars)
+@@ -1402,7 +1414,14 @@ def routine(self, name, expr, argument_sequence, global_vars):
+                 try:
+                     new_args.append(name_arg_dict[symbol])
+                 except KeyError:
+-                    new_args.append(InputArgument(symbol))
++                    # Check if symbol is a MatrixSymbol and add dimensions
++                    if isinstance(symbol, MatrixSymbol):
++                        dims = []
++                        for dim in symbol.shape:
++                            dims.append((S.Zero, dim - 1))
++                        new_args.append(InputArgument(symbol, dimensions=dims))
++                    else:
++                        new_args.append(InputArgument(symbol))
+             arg_list = new_args
+ 
+         return Routine(name, arg_list, return_vals, local_vars, global_vars)
+@@ -1610,7 +1629,14 @@ def routine(self, name, expr, argument_sequence, global_vars):
+                 try:
+                     new_args.append(name_arg_dict[symbol])
+                 except KeyError:
+-                    new_args.append(InputArgument(symbol))
++                    # Check if symbol is a MatrixSymbol and add dimensions
++                    if isinstance(symbol, MatrixSymbol):
++                        dims = []
++                        for dim in symbol.shape:
++                            dims.append((S.Zero, dim - 1))
++                        new_args.append(InputArgument(symbol, dimensions=dims))
++                    else:
++                        new_args.append(InputArgument(symbol))
+             arg_list = new_args
+ 
+         return Routine(name, arg_list, return_vals, local_vars, global_vars)
+@@ -1841,7 +1867,14 @@ def routine(self, name, expr, argument_sequence, global_vars):
+                 try:
+                     new_args.append(name_arg_dict[symbol])
+                 except KeyError:
+-                    new_args.append(InputArgument(symbol))
++                    # Check if symbol is a MatrixSymbol and add dimensions
++                    if isinstance(symbol, MatrixSymbol):
++                        dims = []
++                        for dim in symbol.shape:
++                            dims.append((S.Zero, dim - 1))
++                        new_args.append(InputArgument(symbol, dimensions=dims))
++                    else:
++                        new_args.append(InputArgument(symbol))
+             arg_list = new_args
+ 
+         return Routine(name, arg_list, return_vals, local_vars, global_vars)

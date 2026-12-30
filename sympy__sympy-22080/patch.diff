@@ -1,0 +1,173 @@
+diff --git a/check_precedence.py b/check_precedence.py
+new file mode 100644
+index 0000000000..008d0a608b
+--- /dev/null
++++ b/check_precedence.py
+@@ -0,0 +1,10 @@
++from sympy import Mod, symbols
++from sympy.printing.precedence import precedence, PRECEDENCE_VALUES
++
++x, y = symbols('x y')
++
++print("PRECEDENCE_VALUES contains Mod:", "Mod" in PRECEDENCE_VALUES)
++print("Mod precedence:", PRECEDENCE_VALUES.get("Mod", "NOT FOUND"))
++print("Actual precedence of Mod(x, y):", precedence(Mod(x, y)))
++print("Mul precedence:", PRECEDENCE_VALUES.get("Mul", "NOT FOUND"))
++print("Actual precedence of -Mod(x, y):", precedence(-Mod(x, y)))
+diff --git a/debug_print.py b/debug_print.py
+new file mode 100644
+index 0000000000..31b899d8ff
+--- /dev/null
++++ b/debug_print.py
+@@ -0,0 +1,21 @@
++from sympy import Mod, symbols
++from sympy.printing.pycode import PythonCodePrinter
++
++x, y = symbols('x y')
++expr = -Mod(x, y)
++
++printer = PythonCodePrinter()
++result = printer._print(expr)
++print("Expression:", expr)
++print("Printed result:", result)
++
++# Let's also check what _print_Mod generates
++mod_expr = Mod(x, y)
++mod_result = printer._print(mod_expr)
++print("Mod expression:", mod_expr)
++print("Mod printed result:", mod_result)
++
++# Check precedence
++from sympy.printing.precedence import precedence
++print("Precedence of Mod(x, y):", precedence(mod_expr))
++print("Precedence of -Mod(x, y):", precedence(expr))
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..b16478cf32
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,22 @@
++from sympy import Mod, lambdify, symbols
++import inspect
++
++x, y = symbols('x y')
++expr = -Mod(x, y)
++
++# Test with default modules
++f = lambdify([x, y], expr)
++print("With default modules:")
++print("f(3, 7) =", f(3, 7))
++print("Source:")
++print(inspect.getsource(f))
++
++# Test with modules=[]
++g = lambdify([x, y], expr, modules=[])
++print("\nWith modules=[]:")
++print("g(3, 7) =", g(3, 7))
++print("Source:")
++print(inspect.getsource(g))
++
++# Expected: both should return -3
++# Current issue: g(3, 7) returns 4 instead of -3
+diff --git a/simple_test.py b/simple_test.py
+new file mode 100644
+index 0000000000..0be0b773e8
+--- /dev/null
++++ b/simple_test.py
+@@ -0,0 +1,22 @@
++from sympy import Mod, symbols, lambdify
++
++x, y = symbols('x y')
++expr = -Mod(x, y)
++
++print("Expression:", expr)
++print("Expected result for (3, 7): -3")
++
++# Test with default modules
++f = lambdify([x, y], expr)
++result1 = f(3, 7)
++print("With default modules:", result1)
++
++# Test with modules=[]
++g = lambdify([x, y], expr, modules=[])
++result2 = g(3, 7)
++print("With modules=[]:", result2)
++
++if result1 == -3 and result2 == -3:
++    print("SUCCESS: Both results are correct!")
++else:
++    print("FAILURE: Results are incorrect")
+diff --git a/sympy/printing/precedence.py b/sympy/printing/precedence.py
+index 47ff463faf..beebd3405f 100644
+--- a/sympy/printing/precedence.py
++++ b/sympy/printing/precedence.py
+@@ -40,6 +40,7 @@
+     "MatAdd": PRECEDENCE["Add"],
+     "MatPow": PRECEDENCE["Pow"],
+     "MatrixSolve": PRECEDENCE["Mul"],
++    "Mod": 35,
+     "TensAdd": PRECEDENCE["Add"],
+     # As soon as `TensMul` is a subclass of `Mul`, remove this:
+     "TensMul": PRECEDENCE["Mul"],
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..9bad3630df
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,35 @@
++from sympy import Mod, symbols, lambdify
++
++x, y = symbols('x y')
++
++# Test case 1: Simple negative Mod
++expr1 = -Mod(x, y)
++f1 = lambdify([x, y], expr1, modules=[])
++result1 = f1(3, 7)
++print(f"Test 1: -Mod(3, 7) = {result1} (expected: -3)")
++
++# Test case 2: Coefficient times Mod
++expr2 = 2 * Mod(x, y)
++f2 = lambdify([x, y], expr2, modules=[])
++result2 = f2(3, 7)
++print(f"Test 2: 2 * Mod(3, 7) = {result2} (expected: 6)")
++
++# Test case 3: Negative coefficient times Mod
++expr3 = -2 * Mod(x, y)
++f3 = lambdify([x, y], expr3, modules=[])
++result3 = f3(3, 7)
++print(f"Test 3: -2 * Mod(3, 7) = {result3} (expected: -6)")
++
++# Test case 4: Mod in addition
++expr4 = 5 + Mod(x, y)
++f4 = lambdify([x, y], expr4, modules=[])
++result4 = f4(3, 7)
++print(f"Test 4: 5 + Mod(3, 7) = {result4} (expected: 8)")
++
++# Test case 5: Mod in subtraction
++expr5 = 5 - Mod(x, y)
++f5 = lambdify([x, y], expr5, modules=[])
++result5 = f5(3, 7)
++print(f"Test 5: 5 - Mod(3, 7) = {result5} (expected: 2)")
++
++print("\nAll tests completed!")
+diff --git a/test_mul.py b/test_mul.py
+new file mode 100644
+index 0000000000..c47ae27220
+--- /dev/null
++++ b/test_mul.py
+@@ -0,0 +1,15 @@
++from sympy import symbols, Mul
++from sympy.printing.pycode import PythonCodePrinter
++
++x, y = symbols('x y')
++expr = -x * y
++
++printer = PythonCodePrinter()
++result = printer._print(expr)
++print("Expression:", expr)
++print("Printed result:", result)
++
++# Check precedence
++from sympy.printing.precedence import precedence
++print("Precedence of x * y:", precedence(x * y))
++print("Precedence of -x * y:", precedence(expr))

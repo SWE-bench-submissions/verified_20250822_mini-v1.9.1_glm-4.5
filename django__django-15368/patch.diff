@@ -1,0 +1,186 @@
+diff --git a/django/db/models/query.py b/django/db/models/query.py
+index f8d848e926..3c234d8241 100644
+--- a/django/db/models/query.py
++++ b/django/db/models/query.py
+@@ -670,7 +670,7 @@ class QuerySet:
+                 when_statements = []
+                 for obj in batch_objs:
+                     attr = getattr(obj, field.attname)
+-                    if not isinstance(attr, Expression):
++                    if not isinstance(attr, (Expression, F)):
+                         attr = Value(attr, output_field=field)
+                     when_statements.append(When(pk=obj.pk, then=attr))
+                 case_statement = Case(*when_statements, output_field=field)
+diff --git a/test_bulk_update_fix.py b/test_bulk_update_fix.py
+new file mode 100644
+index 0000000000..daa8989c86
+--- /dev/null
++++ b/test_bulk_update_fix.py
+@@ -0,0 +1,74 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Create test model
++from django.db import models
++from django.db.models import F
++
++class SelfRef(models.Model):
++    name = models.CharField(max_length=100)
++    c8 = models.CharField(max_length=100)
++    
++    class Meta:
++        app_label = 'testapp'
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(SelfRef)
++
++# Test the fix
++def test_bulk_update_with_f_expression():
++    print("Testing bulk_update() with F() expressions...")
++    
++    # Create a test object
++    obj = SelfRef.objects.create(name='test_name', c8='original_value')
++    print(f"Created object: id={obj.id}, name='{obj.name}', c8='{obj.c8}'")
++    
++    # Assign F() expression to field
++    obj.c8 = F('name')
++    print(f"Assigned F('name') to c8 field")
++    
++    # Use bulk_update
++    SelfRef.objects.bulk_update([obj], ['c8'])
++    print("Called bulk_update([obj], ['c8'])")
++    
++    # Refresh from DB and check result
++    obj.refresh_from_db()
++    print(f"After refresh: c8='{obj.c8}'")
++    
++    # Check if it worked correctly
++    if obj.c8 == 'test_name':
++        print("SUCCESS: F() expression was resolved correctly!")
++        return True
++    elif obj.c8 == 'F(name)':
++        print("FAILURE: F() expression was not resolved (string repr used)")
++        return False
++    else:
++        print(f"UNEXPECTED: c8 has value '{obj.c8}'")
++        return False
++
++if __name__ == '__main__':
++    success = test_bulk_update_with_f_expression()
++    sys.exit(0 if success else 1)
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..ae4fa4d3a8
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,87 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Create test model
++from django.db import models
++from django.db.models import F, Value, Expression
++from django.db.models.functions import Concat
++
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    field1 = models.CharField(max_length=100)
++    field2 = models.CharField(max_length=100)
++    
++    class Meta:
++        app_label = 'testapp'
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++def test_edge_cases():
++    print("Testing edge cases for bulk_update() with expressions...")
++    
++    # Create test object
++    obj = TestModel.objects.create(name='test_name', field1='value1', field2='value2')
++    print(f"Created object: id={obj.id}, name='{obj.name}', field1='{obj.field1}', field2='{obj.field2}'")
++    
++    # Test 1: F() expression
++    print("\nTest 1: F() expression")
++    obj.field1 = F('name')
++    TestModel.objects.bulk_update([obj], ['field1'])
++    obj.refresh_from_db()
++    print(f"After bulk_update with F('name'): field1='{obj.field1}'")
++    assert obj.field1 == 'test_name', f"Expected 'test_name', got '{obj.field1}'"
++    
++    # Test 2: Value expression (should still work)
++    print("\nTest 2: Value expression")
++    obj.field1 = Value('direct_value')
++    TestModel.objects.bulk_update([obj], ['field1'])
++    obj.refresh_from_db()
++    print(f"After bulk_update with Value('direct_value'): field1='{obj.field1}'")
++    assert obj.field1 == 'direct_value', f"Expected 'direct_value', got '{obj.field1}'"
++    
++    # Test 3: Complex expression (Concat)
++    print("\nTest 3: Complex expression (Concat)")
++    obj.field1 = Concat(F('name'), Value('_suffix'))
++    TestModel.objects.bulk_update([obj], ['field1'])
++    obj.refresh_from_db()
++    print(f"After bulk_update with Concat(F('name'), Value('_suffix')): field1='{obj.field1}'")
++    assert obj.field1 == 'test_name_suffix', f"Expected 'test_name_suffix', got '{obj.field1}'"
++    
++    # Test 4: Regular value (should still work)
++    print("\nTest 4: Regular value")
++    obj.field1 = 'regular_value'
++    TestModel.objects.bulk_update([obj], ['field1'])
++    obj.refresh_from_db()
++    print(f"After bulk_update with regular value: field1='{obj.field1}'")
++    assert obj.field1 == 'regular_value', f"Expected 'regular_value', got '{obj.field1}'"
++    
++    print("\nAll edge case tests passed!")
++    return True
++
++if __name__ == '__main__':
++    success = test_edge_cases()
++    sys.exit(0 if success else 1)

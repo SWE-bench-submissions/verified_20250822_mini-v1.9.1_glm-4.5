@@ -1,0 +1,223 @@
+diff --git a/sphinx/directives/other.py b/sphinx/directives/other.py
+index 35e16e623..f4dc6f965 100644
+--- a/sphinx/directives/other.py
++++ b/sphinx/directives/other.py
+@@ -118,7 +118,7 @@ class TocTree(SphinxDirective):
+                 docname = docname_join(self.env.docname, docname)
+                 if url_re.match(ref) or ref == 'self':
+                     toctree['entries'].append((title, ref))
+-                elif docname not in self.env.found_docs:
++                elif docname not in self.env.found_docs and docname not in ("genindex", "modindex", "search"):
+                     if excluded(self.env.doc2path(docname, False)):
+                         message = __('toctree contains reference to excluded document %r')
+                         subtype = 'excluded'
+diff --git a/sphinx/environment/adapters/toctree.py b/sphinx/environment/adapters/toctree.py
+index 9678e3c7c..aa76cb414 100644
+--- a/sphinx/environment/adapters/toctree.py
++++ b/sphinx/environment/adapters/toctree.py
+@@ -169,9 +169,10 @@ class TocTree:
+                         message = __('toctree contains reference to excluded document %r')
+                     elif not included(self.env.doc2path(ref, False)):
+                         message = __('toctree contains reference to non-included document %r')
++                    elif ref not in ("genindex", "modindex", "search"):
++                        message = __("toctree contains reference to nonexisting document %r")
+                     else:
+-                        message = __('toctree contains reference to nonexisting document %r')
+-
++                        continue  # skip special documents like genindex, modindex, search
+                     logger.warning(message, ref, location=toctreenode)
+                 else:
+                     # if titles_only is given, only keep the main title and
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 000000000..e812fa9a0
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,84 @@
++#!/usr/bin/env python3
++"""
++Test script to verify edge cases for the toctree fix
++"""
++import tempfile
++import os
++import subprocess
++import shutil
++
++def test_edge_cases():
++    # Test case 1: Mixed valid and special documents
++    test_dir = tempfile.mkdtemp()
++    print(f"Creating test project in: {test_dir}")
++    
++    os.makedirs(os.path.join(test_dir, 'source'))
++    
++    # Create conf.py
++    conf_content = '''
++extensions = []
++master_doc = 'index'
++'''
++    with open(os.path.join(test_dir, 'source', 'conf.py'), 'w') as f:
++        f.write(conf_content)
++    
++    # Create a real document
++    with open(os.path.join(test_dir, 'source', 'real_doc.rst'), 'w') as f:
++        f.write("Real Document\n============\n\nThis is a real document.\n")
++    
++    # Create index.rst with mixed entries
++    index_content = '''
++Welcome to Test Project's documentation!
++=======================================
++
++.. toctree::
++   :maxdepth: 1
++   :caption: Indices and tables
++
++   real_doc
++   genindex
++   modindex
++   search
++   nonexistent_doc
++'''
++    with open(os.path.join(test_dir, 'source', 'index.rst'), 'w') as f:
++        f.write(index_content)
++    
++    try:
++        source_dir = os.path.join(test_dir, 'source')
++        build_dir = os.path.join(test_dir, 'build')
++        
++        result = subprocess.run([
++            'python', '-m', 'sphinx', 
++            '-b', 'html', 
++            source_dir, build_dir
++        ], capture_output=True, text=True, cwd=source_dir)
++        
++        print("STDOUT:")
++        print(result.stdout)
++        print("\nSTDERR:")
++        print(result.stderr)
++        print(f"\nReturn code: {result.returncode}")
++        
++        # Check results
++        has_genindex_warning = "toctree contains reference to nonexisting document 'genindex'" in result.stderr
++        has_modindex_warning = "toctree contains reference to nonexisting document 'modindex'" in result.stderr
++        has_search_warning = "toctree contains reference to nonexisting document 'search'" in result.stderr
++        has_nonexistent_warning = "toctree contains reference to nonexisting document 'nonexistent_doc'" in result.stderr
++        
++        print(f"\nResults:")
++        print(f"genindex warning: {has_genindex_warning} (should be False)")
++        print(f"modindex warning: {has_modindex_warning} (should be False)")
++        print(f"search warning: {has_search_warning} (should be False)")
++        print(f"nonexistent_doc warning: {has_nonexistent_warning} (should be True)")
++        
++        if not has_genindex_warning and not has_modindex_warning and not has_search_warning and has_nonexistent_warning:
++            print("\nSUCCESS: Fix works correctly - special docs allowed, nonexistent docs still warned")
++        else:
++            print("\nFAILURE: Fix not working correctly")
++            
++    finally:
++        shutil.rmtree(test_dir)
++
++if __name__ == "__main__":
++    test_edge_cases()
+diff --git a/test_toctree_issue.py b/test_toctree_issue.py
+new file mode 100644
+index 000000000..b9678bc2b
+--- /dev/null
++++ b/test_toctree_issue.py
+@@ -0,0 +1,84 @@
++#!/usr/bin/env python3
++"""
++Test script to reproduce the toctree issue with genindex, modindex, search
++"""
++import tempfile
++import os
++import subprocess
++import shutil
++
++def create_test_project():
++    # Create a temporary directory for the test
++    test_dir = tempfile.mkdtemp()
++    print(f"Creating test project in: {test_dir}")
++    
++    # Create basic Sphinx project structure
++    os.makedirs(os.path.join(test_dir, 'source'))
++    
++    # Create conf.py
++    conf_content = '''
++extensions = []
++master_doc = 'index'
++'''
++    with open(os.path.join(test_dir, 'source', 'conf.py'), 'w') as f:
++        f.write(conf_content)
++    
++    # Create index.rst with toctree containing genindex, modindex, search
++    index_content = '''
++Welcome to Test Project's documentation!
++=======================================
++
++.. toctree::
++   :maxdepth: 1
++   :caption: Indices and tables
++
++   genindex
++   modindex
++   search
++'''
++    with open(os.path.join(test_dir, 'source', 'index.rst'), 'w') as f:
++        f.write(index_content)
++    
++    return test_dir
++
++def test_toctree_issue():
++    test_dir = create_test_project()
++    
++    try:
++        # Change to the source directory and run sphinx-build
++        source_dir = os.path.join(test_dir, 'source')
++        build_dir = os.path.join(test_dir, 'build')
++        
++        # Run sphinx-build
++        result = subprocess.run([
++            'python', '-m', 'sphinx', 
++            '-b', 'html', 
++            source_dir, build_dir
++        ], capture_output=True, text=True, cwd=source_dir)
++        
++        print("STDOUT:")
++        print(result.stdout)
++        print("\nSTDERR:")
++        print(result.stderr)
++        print(f"\nReturn code: {result.returncode}")
++        
++        # Check if the warnings are present
++        warnings = []
++        if "toctree contains reference to nonexisting document 'genindex'" in result.stderr:
++            warnings.append("genindex")
++        if "toctree contains reference to nonexisting document 'modindex'" in result.stderr:
++            warnings.append("modindex") 
++        if "toctree contains reference to nonexisting document 'search'" in result.stderr:
++            warnings.append("search")
++            
++        if warnings:
++            print(f"\nISSUE REPRODUCED: Found warnings for: {warnings}")
++        else:
++            print("\nISSUE NOT REPRODUCED: No warnings found")
++            
++    finally:
++        # Clean up
++        shutil.rmtree(test_dir)
++
++if __name__ == "__main__":
++    test_toctree_issue()
+diff --git a/tox.ini b/tox.ini
+index 7ca990b56..a0708b02c 100644
+--- a/tox.ini
++++ b/tox.ini
+@@ -30,7 +30,7 @@ setenv =
+     PYTHONWARNINGS = all
+     PYTEST_ADDOPTS = {env:PYTEST_ADDOPTS:} --color yes
+ commands=
+-    python -X dev -X warn_default_encoding -m pytest --durations 25 {posargs}
++    python -X dev -X warn_default_encoding -m pytest -rA --durations 25 {posargs}
+ 
+ [testenv:du-latest]
+ commands =

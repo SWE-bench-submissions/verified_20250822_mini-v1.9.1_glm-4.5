@@ -1,0 +1,610 @@
+diff --git a/django/db/backends/postgresql/operations.py b/django/db/backends/postgresql/operations.py
+index 62273fc43c..bf48d850b8 100644
+--- a/django/db/backends/postgresql/operations.py
++++ b/django/db/backends/postgresql/operations.py
+@@ -353,14 +353,18 @@ class DatabaseOperations(BaseDatabaseOperations):
+         if on_conflict == OnConflict.IGNORE:
+             return "ON CONFLICT DO NOTHING"
+         if on_conflict == OnConflict.UPDATE:
++            # Create a mapping from field name to field object
++            field_mapping = {field.name: field for field in fields}
++            # Get the actual database column names
++            unique_columns = [self.quote_name(field_mapping[field_name].column) for field_name in unique_fields]
++            update_columns = [self.quote_name(field_mapping[field_name].column) for field_name in update_fields]
++            
+             return "ON CONFLICT(%s) DO UPDATE SET %s" % (
+-                ", ".join(map(self.quote_name, unique_fields)),
+-                ", ".join(
+-                    [
+-                        f"{field} = EXCLUDED.{field}"
+-                        for field in map(self.quote_name, update_fields)
+-                    ]
+-                ),
++                ", ".join(unique_columns),
++                ", ".join([
++                    f"{column} = EXCLUDED.{column}"
++                    for column in update_columns
++                ]),
+             )
+         return super().on_conflict_suffix_sql(
+             fields,
+diff --git a/test_bulk_create_issue.py b/test_bulk_create_issue.py
+new file mode 100644
+index 0000000000..6af79ed3af
+--- /dev/null
++++ b/test_bulk_create_issue.py
+@@ -0,0 +1,66 @@
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.postgresql',
++            'NAME': 'test_db',
++            'USER': 'postgres',
++            'PASSWORD': 'password',
++            'HOST': 'localhost',
++            'PORT': '5432',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        '__main__',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++class ActivityBlackListed(models.Model):
++    """
++    Test model to reproduce the bulk_create issue
++    """
++    class Meta:
++        db_table = "Activity_BlackListed"
++    
++    blacklistid = models.IntegerField(primary_key=True, db_column="BlacklistID")
++    sectorid = models.IntegerField(null=True, blank=True, db_column="SectorID")
++    name = models.CharField(max_length=100, db_column="Name")
++    
++    class Meta:
++        app_label = '__main__'
++
++# Test the issue
++def test_bulk_create():
++    # Create test instances
++    instances = [
++        ActivityBlackListed(blacklistid=1, sectorid=100, name="Test 1"),
++        ActivityBlackListed(blacklistid=2, sectorid=200, name="Test 2"),
++    ]
++    
++    # This should fail with the current implementation
++    try:
++        qs = ActivityBlackListed.objects.all()
++        result = qs.bulk_create(
++            instances, 
++            update_conflicts=True, 
++            update_fields=["sectorid"], 
++            unique_fields=["blacklistid"]
++        )
++        print("SUCCESS: bulk_create worked")
++    except Exception as e:
++        print(f"ERROR: {e}")
++
++if __name__ == "__main__":
++    test_bulk_create()
+diff --git a/test_fix_logic.py b/test_fix_logic.py
+new file mode 100644
+index 0000000000..2e30fa3a12
+--- /dev/null
++++ b/test_fix_logic.py
+@@ -0,0 +1,85 @@
++def quote_name(name):
++    return f'"{name}"'
++
++def on_conflict_suffix_sql_fixed(fields, on_conflict, update_fields, unique_fields):
++    """
++    Fixed version of the on_conflict_suffix_sql method
++    """
++    if on_conflict == "UPDATE":  # Simplified for testing
++        # Create a mapping from field name to field object
++        field_mapping = {field.name: field for field in fields}
++        # Get the actual database column names
++        unique_columns = [quote_name(field_mapping[field_name].column) for field_name in unique_fields]
++        update_columns = [quote_name(field_mapping[field_name].column) for field_name in update_fields]
++        
++        return "ON CONFLICT(%s) DO UPDATE SET %s" % (
++            ", ".join(unique_columns),
++            ", ".join([
++                f"{column} = EXCLUDED.{column}"
++                for column in update_columns
++            ]),
++        )
++    return ""
++
++def on_conflict_suffix_sql_original(fields, on_conflict, update_fields, unique_fields):
++    """
++    Original (buggy) version of the on_conflict_suffix_sql method
++    """
++    if on_conflict == "UPDATE":  # Simplified for testing
++        return "ON CONFLICT(%s) DO UPDATE SET %s" % (
++            ", ".join(map(quote_name, unique_fields)),
++            ", ".join([
++                f"{field} = EXCLUDED.{field}"
++                for field in map(quote_name, update_fields)
++            ]),
++        )
++    return ""
++
++# Mock field objects with db_column set
++class MockField:
++    def __init__(self, name, column):
++        self.name = name
++        self.column = column
++
++# Create mock fields similar to the issue description
++fields = [
++    MockField("blacklistid", "BlacklistID"),
++    MockField("sectorid", "SectorID"), 
++    MockField("name", "Name")
++]
++
++update_fields = ["sectorid"]
++unique_fields = ["blacklistid"]
++
++# Test the original (buggy) version
++original_result = on_conflict_suffix_sql_original(
++    fields=fields,
++    on_conflict="UPDATE",
++    update_fields=update_fields,
++    unique_fields=unique_fields
++)
++
++print("Original (buggy) SQL:")
++print(original_result)
++
++# Test the fixed version
++fixed_result = on_conflict_suffix_sql_fixed(
++    fields=fields,
++    on_conflict="UPDATE",
++    update_fields=update_fields,
++    unique_fields=unique_fields
++)
++
++print("\nFixed SQL:")
++print(fixed_result)
++
++# Check if the fix works
++if '"BlacklistID"' in fixed_result and '"SectorID"' in fixed_result:
++    print("\nSUCCESS: Fixed SQL contains correct database column names")
++else:
++    print("\nERROR: Fixed SQL still has issues")
++
++if '"blacklistid"' in original_result and '"sectorid"' in original_result:
++    print("SUCCESS: Original SQL shows the bug (uses field names instead of column names)")
++else:
++    print("ERROR: Original SQL doesn't show the expected bug")
+diff --git a/test_sql_generation.py b/test_sql_generation.py
+new file mode 100644
+index 0000000000..585d58590c
+--- /dev/null
++++ b/test_sql_generation.py
+@@ -0,0 +1,51 @@
++import os
++import sys
++sys.path.insert(0, '/app')
++
++from django.db.backends.postgresql.operations import DatabaseOperations
++from django.db.models import OnConflict
++from django.db.models.fields import IntegerField, CharField
++
++# Mock field objects with db_column set
++class MockField:
++    def __init__(self, name, column):
++        self.name = name
++        self.column = column
++
++# Mock connection operations
++class MockConnection:
++    class ops:
++        @staticmethod
++        def quote_name(name):
++            return f'"{name}"'
++
++# Create mock fields similar to the issue description
++fields = [
++    MockField("blacklistid", "BlacklistID"),
++    MockField("sectorid", "SectorID"), 
++    MockField("name", "Name")
++]
++
++# Create database operations instance
++ops = DatabaseOperations()
++ops.connection = MockConnection()
++
++# Test the on_conflict_suffix_sql method
++update_fields = ["sectorid"]
++unique_fields = ["blacklistid"]
++
++result = ops.on_conflict_suffix_sql(
++    fields=fields,
++    on_conflict=OnConflict.UPDATE,
++    update_fields=update_fields,
++    unique_fields=unique_fields
++)
++
++print("Generated SQL:")
++print(result)
++
++# Check if the result contains the correct column names
++if '"BlacklistID"' in result and '"SectorID"' in result:
++    print("\nSUCCESS: SQL contains correct database column names")
++else:
++    print("\nERROR: SQL still uses field names instead of database column names")
+diff --git a/tests/bulk_create/models.py b/tests/bulk_create/models.py
+index 27abc416bd..248a469929 100644
+--- a/tests/bulk_create/models.py
++++ b/tests/bulk_create/models.py
+@@ -136,3 +136,14 @@ class RelatedModel(models.Model):
+     name = models.CharField(max_length=15, null=True)
+     country = models.OneToOneField(Country, models.CASCADE, primary_key=True)
+     big_auto_fields = models.ManyToManyField(BigAutoFieldModel)
++
++class ActivityBlackListed(models.Model):
++    """
++    Test model to reproduce the bulk_create issue with mixed case db_column
++    """
++    class Meta:
++        db_table = "Activity_BlackListed"
++    
++    blacklistid = models.IntegerField(primary_key=True, db_column="BlacklistID")
++    sectorid = models.IntegerField(null=True, blank=True, db_column="SectorID")
++    name = models.CharField(max_length=100, db_column="Name")
+diff --git a/tests/bulk_create/tests.py b/tests/bulk_create/tests.py
+index 6c490d1235..33d29c4152 100644
+--- a/tests/bulk_create/tests.py
++++ b/tests/bulk_create/tests.py
+@@ -772,3 +772,36 @@ class BulkCreateTests(TestCase):
+     @skipIfDBFeature("supports_update_conflicts_with_target")
+     def test_update_conflicts_no_unique_fields(self):
+         self._test_update_conflicts([])
++
++    @skipUnlessDBFeature("supports_update_conflicts", "supports_update_conflicts_with_target")
++    def test_update_conflicts_mixed_case_db_column(self):
++        """
++        Test that bulk_create with update_conflicts works correctly when fields
++        have mixed case db_column values.
++        """
++        from .models import ActivityBlackListed
++        
++        # Create initial record
++        ActivityBlackListed.objects.create(
++            blacklistid=1, 
++            sectorid=100, 
++            name="Test 1"
++        )
++        
++        # Try to create record with same PK but different sectorid
++        instances = [
++            ActivityBlackListed(blacklistid=1, sectorid=200, name="Test 1 Updated")
++        ]
++        
++        # This should work without throwing a database error
++        result = ActivityBlackListed.objects.bulk_create(
++            instances, 
++            update_conflicts=True, 
++            update_fields=["sectorid", "name"], 
++            unique_fields=["blacklistid"]
++        )
++        
++        # Verify the record was updated
++        updated_obj = ActivityBlackListed.objects.get(blacklistid=1)
++        self.assertEqual(updated_obj.sectorid, 200)
++        self.assertEqual(updated_obj.name, "Test 1 Updated")
+diff --git a/verify_fix.py b/verify_fix.py
+new file mode 100644
+index 0000000000..82c28a5bce
+--- /dev/null
++++ b/verify_fix.py
+@@ -0,0 +1,142 @@
++#!/usr/bin/env python
++"""
++Simple verification script to test that the fix works correctly.
++This tests the SQL generation directly without requiring database setup.
++"""
++
++import sys
++import os
++
++# Add the Django path
++sys.path.insert(0, '/app')
++
++# Mock the necessary Django components
++class MockField:
++    def __init__(self, name, column):
++        self.name = name
++        self.column = column
++
++class MockConnection:
++    class ops:
++        @staticmethod
++        def quote_name(name):
++            return f'"{name}"'
++
++# Import the fixed operations class
++from django.db.backends.postgresql.operations import DatabaseOperations
++from django.db.models import OnConflict
++
++def test_mixed_case_db_column():
++    """Test that the fix handles mixed case db_column correctly"""
++    
++    # Create mock fields similar to the issue description
++    fields = [
++        MockField("blacklistid", "BlacklistID"),
++        MockField("sectorid", "SectorID"), 
++        MockField("name", "Name")
++    ]
++    
++    # Create database operations instance
++    ops = DatabaseOperations()
++    ops.connection = MockConnection()
++    
++    # Test parameters
++    update_fields = ["sectorid", "name"]
++    unique_fields = ["blacklistid"]
++    
++    # Generate the SQL
++    result = ops.on_conflict_suffix_sql(
++        fields=fields,
++        on_conflict=OnConflict.UPDATE,
++        update_fields=update_fields,
++        unique_fields=unique_fields
++    )
++    
++    print("Generated SQL:")
++    print(result)
++    print()
++    
++    # Verify the result
++    expected_unique = '"BlacklistID"'
++    expected_update = '"SectorID" = EXCLUDED."SectorID", "Name" = EXCLUDED."Name"'
++    
++    if expected_unique in result and expected_update in result:
++        print("✅ SUCCESS: SQL contains correct database column names")
++        print(f"   - Found unique field: {expected_unique}")
++        print(f"   - Found update fields: {expected_update}")
++        return True
++    else:
++        print("❌ ERROR: SQL does not contain correct database column names")
++        if expected_unique not in result:
++            print(f"   - Missing unique field: {expected_unique}")
++        if expected_update not in result:
++            print(f"   - Missing update fields: {expected_update}")
++        return False
++
++def test_original_bug():
++    """Test that demonstrates the original bug"""
++    
++    def original_on_conflict_suffix_sql(fields, on_conflict, update_fields, unique_fields):
++        """Original buggy implementation"""
++        if on_conflict == OnConflict.UPDATE:
++            return "ON CONFLICT(%s) DO UPDATE SET %s" % (
++                ", ".join(map(MockConnection.ops.quote_name, unique_fields)),
++                ", ".join([
++                    f"{field} = EXCLUDED.{field}"
++                    for field in map(MockConnection.ops.quote_name, update_fields)
++                ]),
++            )
++        return ""
++    
++    # Create mock fields
++    fields = [
++        MockField("blacklistid", "BlacklistID"),
++        MockField("sectorid", "SectorID"), 
++        MockField("name", "Name")
++    ]
++    
++    # Test parameters
++    update_fields = ["sectorid", "name"]
++    unique_fields = ["blacklistid"]
++    
++    # Generate the SQL with original buggy implementation
++    result = original_on_conflict_suffix_sql(
++        fields=fields,
++        on_conflict=OnConflict.UPDATE,
++        update_fields=update_fields,
++        unique_fields=unique_fields
++    )
++    
++    print("Original (buggy) SQL:")
++    print(result)
++    print()
++    
++    # Verify it shows the bug
++    buggy_unique = '"blacklistid"'
++    buggy_update = '"sectorid" = EXCLUDED."sectorid", "name" = EXCLUDED."name"'
++    
++    if buggy_unique in result and buggy_update in result:
++        print("✅ SUCCESS: Original SQL shows the bug (uses field names instead of column names)")
++        return True
++    else:
++        print("❌ ERROR: Original SQL doesn't show the expected bug")
++        return False
++
++if __name__ == "__main__":
++    print("Testing the fix for bulk_create with mixed case db_column...\n")
++    
++    print("=" * 60)
++    print("Testing original bug:")
++    original_success = test_original_bug()
++    
++    print("\n" + "=" * 60)
++    print("Testing fixed implementation:")
++    fix_success = test_mixed_case_db_column()
++    
++    print("\n" + "=" * 60)
++    if original_success and fix_success:
++        print("🎉 ALL TESTS PASSED: Fix is working correctly!")
++        sys.exit(0)
++    else:
++        print("💥 TESTS FAILED: Fix needs more work!")
++        sys.exit(1)
+diff --git a/verify_fix_simple.py b/verify_fix_simple.py
+new file mode 100644
+index 0000000000..c7577c9b4c
+--- /dev/null
++++ b/verify_fix_simple.py
+@@ -0,0 +1,146 @@
++#!/usr/bin/env python
++"""
++Simple verification script to test that the fix works correctly.
++This recreates the logic without importing Django components.
++"""
++
++def quote_name(name):
++    return f'"{name}"'
++
++def on_conflict_suffix_sql_fixed(fields, on_conflict, update_fields, unique_fields):
++    """
++    Fixed version of the on_conflict_suffix_sql method
++    """
++    if on_conflict == "UPDATE":  # Simplified for testing
++        # Create a mapping from field name to field object
++        field_mapping = {field.name: field for field in fields}
++        # Get the actual database column names
++        unique_columns = [quote_name(field_mapping[field_name].column) for field_name in unique_fields]
++        update_columns = [quote_name(field_mapping[field_name].column) for field_name in update_fields]
++        
++        return "ON CONFLICT(%s) DO UPDATE SET %s" % (
++            ", ".join(unique_columns),
++            ", ".join([
++                f"{column} = EXCLUDED.{column}"
++                for column in update_columns
++            ]),
++        )
++    return ""
++
++def on_conflict_suffix_sql_original(fields, on_conflict, update_fields, unique_fields):
++    """
++    Original (buggy) version of the on_conflict_suffix_sql method
++    """
++    if on_conflict == "UPDATE":  # Simplified for testing
++        return "ON CONFLICT(%s) DO UPDATE SET %s" % (
++            ", ".join(map(quote_name, unique_fields)),
++            ", ".join([
++                f"{field} = EXCLUDED.{field}"
++                for field in map(quote_name, update_fields)
++            ]),
++        )
++    return ""
++
++class MockField:
++    def __init__(self, name, column):
++        self.name = name
++        self.column = column
++
++def test_original_bug():
++    """Test that demonstrates the original bug"""
++    
++    # Create mock fields similar to the issue description
++    fields = [
++        MockField("blacklistid", "BlacklistID"),
++        MockField("sectorid", "SectorID"), 
++        MockField("name", "Name")
++    ]
++    
++    # Test parameters
++    update_fields = ["sectorid", "name"]
++    unique_fields = ["blacklistid"]
++    
++    # Generate the SQL with original buggy implementation
++    result = on_conflict_suffix_sql_original(
++        fields=fields,
++        on_conflict="UPDATE",
++        update_fields=update_fields,
++        unique_fields=unique_fields
++    )
++    
++    print("Original (buggy) SQL:")
++    print(result)
++    print()
++    
++    # Verify it shows the bug
++    buggy_unique = '"blacklistid"'
++    buggy_update = '"sectorid" = EXCLUDED."sectorid", "name" = EXCLUDED."name"'
++    
++    if buggy_unique in result and buggy_update in result:
++        print("✅ SUCCESS: Original SQL shows the bug (uses field names instead of column names)")
++        return True
++    else:
++        print("❌ ERROR: Original SQL doesn't show the expected bug")
++        return False
++
++def test_fixed_implementation():
++    """Test that the fix handles mixed case db_column correctly"""
++    
++    # Create mock fields similar to the issue description
++    fields = [
++        MockField("blacklistid", "BlacklistID"),
++        MockField("sectorid", "SectorID"), 
++        MockField("name", "Name")
++    ]
++    
++    # Test parameters
++    update_fields = ["sectorid", "name"]
++    unique_fields = ["blacklistid"]
++    
++    # Generate the SQL with fixed implementation
++    result = on_conflict_suffix_sql_fixed(
++        fields=fields,
++        on_conflict="UPDATE",
++        update_fields=update_fields,
++        unique_fields=unique_fields
++    )
++    
++    print("Fixed SQL:")
++    print(result)
++    print()
++    
++    # Verify the result
++    expected_unique = '"BlacklistID"'
++    expected_update = '"SectorID" = EXCLUDED."SectorID", "Name" = EXCLUDED."Name"'
++    
++    if expected_unique in result and expected_update in result:
++        print("✅ SUCCESS: Fixed SQL contains correct database column names")
++        print(f"   - Found unique field: {expected_unique}")
++        print(f"   - Found update fields: {expected_update}")
++        return True
++    else:
++        print("❌ ERROR: Fixed SQL does not contain correct database column names")
++        if expected_unique not in result:
++            print(f"   - Missing unique field: {expected_unique}")
++        if expected_update not in result:
++            print(f"   - Missing update fields: {expected_update}")
++        return False
++
++if __name__ == "__main__":
++    print("Testing the fix for bulk_create with mixed case db_column...\n")
++    
++    print("=" * 60)
++    print("Testing original bug:")
++    original_success = test_original_bug()
++    
++    print("\n" + "=" * 60)
++    print("Testing fixed implementation:")
++    fix_success = test_fixed_implementation()
++    
++    print("\n" + "=" * 60)
++    if original_success and fix_success:
++        print("🎉 ALL TESTS PASSED: Fix is working correctly!")
++        print("\nThe fix correctly maps field names to their db_column values,")
++        print("resolving the PostgreSQL error described in the PR.")
++    else:
++        print("💥 TESTS FAILED: Fix needs more work!")

@@ -1,0 +1,360 @@
+diff --git a/django/core/management/__init__.py b/django/core/management/__init__.py
+index 1ba093e51f..4bfe90e857 100644
+--- a/django/core/management/__init__.py
++++ b/django/core/management/__init__.py
+@@ -344,7 +344,11 @@ class ManagementUtility:
+         # Preprocess options to extract --settings and --pythonpath.
+         # These options could affect the commands that are available, so they
+         # must be processed early.
+-        parser = CommandParser(usage='%(prog)s subcommand [options] [args]', add_help=False, allow_abbrev=False)
++        parser = CommandParser(
++            prog=self.prog_name,
++            usage='%(prog)s subcommand [options] [args]',
++            add_help=False,
++            allow_abbrev=False)
+         parser.add_argument('--settings')
+         parser.add_argument('--pythonpath')
+         parser.add_argument('args', nargs='*')  # catch-all
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..eb0a0256c7
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,54 @@
++#!/usr/bin/env python
++"""
++Test edge cases to ensure the fix is robust.
++"""
++import os
++import sys
++
++def test_edge_cases():
++    """Test various edge cases for the ManagementUtility fix"""
++    print("=== Testing edge cases ===")
++    
++    # Save original sys.argv
++    original_argv = sys.argv[:]
++    
++    try:
++        from django.core.management import ManagementUtility
++        
++        test_cases = [
++            # (argv_input, expected_prog_name, description)
++            (['script.py', 'help'], 'script.py', 'normal case'),
++            (['__main__.py', 'help'], 'python -m django', '__main__.py case'),
++            (['/path/to/script.py', 'help'], 'script.py', 'path with basename'),
++            (['script', 'help'], 'script', 'simple name'),
++            (['./script.py', 'help'], 'script.py', 'relative path'),
++        ]
++        
++        for argv_input, expected, description in test_cases:
++            # Set sys.argv[0] to None to test the fix
++            sys.argv = [None, 'help']
++            
++            utility = ManagementUtility(argv_input)
++            actual = utility.prog_name
++            
++            print(f"  {description}: argv={argv_input[0]} -> prog_name='{actual}'")
++            
++            if actual == expected:
++                print(f"    OK")
++            else:
++                print(f"    ERROR: Expected '{expected}', got '{actual}'")
++                return False
++        
++        print("OK All edge cases passed")
++        return True
++        
++    finally:
++        # Restore original sys.argv
++        sys.argv = original_argv[:]
++
++if __name__ == '__main__':
++    if test_edge_cases():
++        print("\nOK All edge case tests passed!")
++    else:
++        print("\nERROR: Some edge case tests failed")
++        sys.exit(1)
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..5a8b51b8d9
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,79 @@
++#!/usr/bin/env python
++"""
++Test script to verify the ManagementUtility fix works correctly
++when sys.argv[0] is None or different from the computed prog_name.
++"""
++import os
++import sys
++import django
++from django.core.management import ManagementUtility
++
++def test_with_none_argv0():
++    """Test the case where sys.argv[0] is None (mentioned in PR)"""
++    print("=== Testing with sys.argv[0] = None ===")
++    
++    # Save original sys.argv
++    original_argv = sys.argv[:]
++    
++    try:
++        # Set up a scenario where sys.argv[0] is None
++        sys.argv = [None, 'help']
++        
++        # Create ManagementUtility with custom argv
++        custom_argv = ['custom_script.py', 'help']
++        utility = ManagementUtility(custom_argv)
++        
++        print(f"sys.argv[0]: {sys.argv[0]}")
++        print(f"utility.argv[0]: {utility.argv[0]}")
++        print(f"utility.prog_name: {utility.prog_name}")
++        
++        # The prog_name should be 'custom_script.py', not None
++        assert utility.prog_name == 'custom_script.py', f"Expected 'custom_script.py', got {utility.prog_name}"
++        print("OK prog_name is correctly computed from custom argv")
++        
++    finally:
++        # Restore original sys.argv
++        sys.argv = original_argv[:]
++
++def test_with_main_py():
++    """Test the case where argv[0] is '__main__.py'"""
++    print("\n=== Testing with argv[0] = '__main__.py' ===")
++    
++    custom_argv = ['__main__.py', 'help']
++    utility = ManagementUtility(custom_argv)
++    
++    print(f"utility.argv[0]: {utility.argv[0]}")
++    print(f"utility.prog_name: {utility.prog_name}")
++    
++    # The prog_name should be 'python -m django' for __main__.py
++    assert utility.prog_name == 'python -m django', f"Expected 'python -m django', got {utility.prog_name}"
++    print("OK prog_name is correctly transformed for __main__.py")
++
++def test_normal_case():
++    """Test the normal case"""
++    print("\n=== Testing normal case ===")
++    
++    custom_argv = ['/usr/bin/django-admin', 'help']
++    utility = ManagementUtility(custom_argv)
++    
++    print(f"utility.argv[0]: {utility.argv[0]}")
++    print(f"utility.prog_name: {utility.prog_name}")
++    
++    # The prog_name should be the basename of the script
++    expected = 'django-admin'
++    assert utility.prog_name == expected, f"Expected '{expected}', got {utility.prog_name}"
++    print("OK prog_name is correctly computed as basename")
++
++if __name__ == '__main__':
++    # Set minimal Django settings
++    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'django.conf.global_settings')
++    
++    try:
++        django.setup()
++    except Exception as e:
++        print(f"Warning: Django setup failed: {e}")
++    
++    test_with_none_argv0()
++    test_with_main_py()
++    test_normal_case()
++    print("\nOK All tests passed!")
+diff --git a/test_parser_prog.py b/test_parser_prog.py
+new file mode 100644
+index 0000000000..d9cfd5c83a
+--- /dev/null
++++ b/test_parser_prog.py
+@@ -0,0 +1,98 @@
++#!/usr/bin/env python
++"""
++Test script to verify that CommandParser uses the correct prog name
++in its usage string, which was the main issue in the PR.
++"""
++import os
++import sys
++from django.core.management import ManagementUtility, CommandParser
++from unittest.mock import patch
++
++def test_command_parser_prog():
++    """Test that CommandParser uses self.prog_name instead of sys.argv[0]"""
++    print("=== Testing CommandParser prog usage ===")
++    
++    # Save original sys.argv
++    original_argv = sys.argv[:]
++    
++    try:
++        # Set sys.argv[0] to something different
++        sys.argv = ['wrong_name.py', 'help']
++        
++        # Create ManagementUtility with custom argv
++        custom_argv = ['correct_script.py', 'help']
++        utility = ManagementUtility(custom_argv)
++        
++        print(f"sys.argv[0]: {sys.argv[0]}")
++        print(f"utility.prog_name: {utility.prog_name}")
++        
++        # Now test that CommandParser would use the correct prog name
++        # We'll create a parser similar to how it's done in execute()
++        parser = CommandParser(
++            prog=utility.prog_name,
++            usage='%(prog)s subcommand [options] [args]',
++            add_help=False,
++            allow_abbrev=False
++        )
++        
++        # The format_usage method should show the correct prog name
++        usage = parser.format_usage()
++        print(f"Parser usage: {usage}")
++        
++        # Verify that the usage contains the correct prog name
++        assert 'correct_script.py' in usage, f"Expected 'correct_script.py' in usage, got: {usage}"
++        assert 'wrong_name.py' not in usage, f"Should not contain 'wrong_name.py' in usage: {usage}"
++        print("OK CommandParser uses correct prog_name in usage")
++        
++    finally:
++        # Restore original sys.argv
++        sys.argv = original_argv[:]
++
++def test_management_utility_execute_method():
++    """Test that the execute method works with custom argv"""
++    print("\n=== Testing ManagementUtility execute method ===")
++    
++    # Save original sys.argv
++    original_argv = sys.argv[:]
++    
++    try:
++        # Set sys.argv[0] to None (the problematic case from PR)
++        sys.argv = [None, 'help']
++        
++        # Create ManagementUtility with custom argv
++        custom_argv = ['my_django_admin.py', 'help']
++        utility = ManagementUtility(custom_argv)
++        
++        print(f"sys.argv[0]: {sys.argv[0]}")
++        print(f"utility.prog_name: {utility.prog_name}")
++        
++        # Mock the CommandParser to capture how it's called
++        with patch('django.core.management.CommandParser') as mock_parser_class:
++            mock_parser = mock_parser_class.return_value
++            mock_parser.parse_known_args.return_value = ([], [])
++            
++            try:
++                utility.execute()
++            except SystemExit:
++                pass  # help command exits, which is expected
++            
++            # Verify CommandParser was called with the correct prog
++            mock_parser_class.assert_called_once()
++            call_args = mock_parser_class.call_args
++            call_kwargs = call_args[1]  # keyword arguments
++            
++            print(f"CommandParser called with kwargs: {call_kwargs}")
++            
++            # Check that prog was passed correctly
++            assert 'prog' in call_kwargs, "CommandParser should be called with 'prog' parameter"
++            assert call_kwargs['prog'] == 'my_django_admin.py', f"Expected prog='my_django_admin.py', got {call_kwargs['prog']}"
++            print("OK CommandParser in execute method uses correct prog_name")
++        
++    finally:
++        # Restore original sys.argv
++        sys.argv = original_argv[:]
++
++if __name__ == '__main__':
++    test_command_parser_prog()
++    test_management_utility_execute_method()
++    print("\nOK All parser tests passed!")
+diff --git a/test_simple_verification.py b/test_simple_verification.py
+new file mode 100644
+index 0000000000..233a31accd
+--- /dev/null
++++ b/test_simple_verification.py
+@@ -0,0 +1,88 @@
++#!/usr/bin/env python
++"""
++Simple test to verify the fix works by checking the source code directly.
++"""
++import os
++import sys
++
++def test_source_code_fix():
++    """Verify that the source code contains the fix"""
++    print("=== Verifying source code fix ===")
++    
++    # Read the source file
++    with open('django/core/management/__init__.py', 'r') as f:
++        content = f.read()
++    
++    # Check that the CommandParser call includes prog=self.prog_name
++    lines = content.split('\n')
++    parser_line_found = False
++    prog_param_found = False
++    
++    for i, line in enumerate(lines):
++        if 'CommandParser(' in line:
++            parser_line_found = True
++            # Check this line and the next few lines for prog=self.prog_name
++            context_lines = lines[i:i+5]
++            context = '\n'.join(context_lines)
++            if 'prog=self.prog_name' in context:
++                prog_param_found = True
++                print(f"Found CommandParser with prog parameter at line {i+1}:")
++                for j, context_line in enumerate(context_lines):
++                    print(f"  {i+j+1}: {context_line}")
++                break
++    
++    if not parser_line_found:
++        print("ERROR: CommandParser call not found")
++        return False
++    
++    if not prog_param_found:
++        print("ERROR: prog=self.prog_name parameter not found in CommandParser call")
++        return False
++    
++    print("OK Source code contains the correct fix")
++    return True
++
++def test_basic_functionality():
++    """Test basic functionality with custom argv"""
++    print("\n=== Testing basic functionality ===")
++    
++    # Save original sys.argv
++    original_argv = sys.argv[:]
++    
++    try:
++        # Set sys.argv[0] to None (the problematic case from PR)
++        sys.argv = [None, 'help']
++        
++        # Import and test ManagementUtility
++        from django.core.management import ManagementUtility
++        
++        # Create ManagementUtility with custom argv
++        custom_argv = ['my_custom_script.py', 'help']
++        utility = ManagementUtility(custom_argv)
++        
++        print(f"sys.argv[0]: {sys.argv[0]}")
++        print(f"utility.argv[0]: {utility.argv[0]}")
++        print(f"utility.prog_name: {utility.prog_name}")
++        
++        # Verify prog_name is computed correctly
++        expected = 'my_custom_script.py'
++        if utility.prog_name == expected:
++            print(f"OK prog_name correctly computed as '{expected}'")
++            return True
++        else:
++            print(f"ERROR: Expected prog_name '{expected}', got '{utility.prog_name}'")
++            return False
++        
++    finally:
++        # Restore original sys.argv
++        sys.argv = original_argv[:]
++
++if __name__ == '__main__':
++    success1 = test_source_code_fix()
++    success2 = test_basic_functionality()
++    
++    if success1 and success2:
++        print("\nOK All verification tests passed!")
++    else:
++        print("\nERROR: Some tests failed")
++        sys.exit(1)

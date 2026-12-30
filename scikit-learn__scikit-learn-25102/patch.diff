@@ -1,0 +1,278 @@
+diff --git a/debug_dtypes.py b/debug_dtypes.py
+new file mode 100644
+index 000000000..302d53285
+--- /dev/null
++++ b/debug_dtypes.py
+@@ -0,0 +1,30 @@
++import numpy as np
++from sklearn.datasets import load_iris
++from sklearn.feature_selection import SelectKBest
++from sklearn.feature_selection import chi2
++
++X, y = load_iris(return_X_y=True, as_frame=True)
++X = X.astype(
++   {
++       "petal width (cm)": np.float16,
++       "petal length (cm)": np.float16,
++   }
++)
++X["cat"] = y.astype("category")
++
++print("Original dtypes:")
++print(X.dtypes)
++print("Original columns:", list(X.columns))
++
++selector = SelectKBest(chi2, k=2)
++selector.fit(X, y)
++print("Selected feature indices:", selector.get_support(indices=True))
++print("Selected feature names:", selector.get_feature_names_out())
++
++# Test with preserve_dtypes=True
++selector2 = SelectKBest(chi2, k=2)
++selector2.set_output(transform="pandas", preserve_dtypes=True)
++X_out2 = selector2.fit_transform(X, y)
++print("\nOutput columns:", list(X_out2.columns))
++print("Output dtypes with preserve_dtypes=True:")
++print(X_out2.dtypes)
+diff --git a/detailed_debug.py b/detailed_debug.py
+new file mode 100644
+index 000000000..c842b4e2f
+--- /dev/null
++++ b/detailed_debug.py
+@@ -0,0 +1,27 @@
++import numpy as np
++from sklearn.datasets import load_iris
++from sklearn.feature_selection import SelectKBest
++from sklearn.feature_selection import chi2
++
++X, y = load_iris(return_X_y=True, as_frame=True)
++X = X.astype(
++   {
++       "petal width (cm)": np.float16,
++       "petal length (cm)": np.float16,
++   }
++)
++X["cat"] = y.astype("category")
++
++print("Original dtypes:")
++print(X.dtypes)
++print("Original columns:", list(X.columns))
++
++selector = SelectKBest(chi2, k=2)
++selector.fit(X, y)
++selected_features = selector.get_feature_names_out()
++print("Selected feature names:", selected_features)
++
++# Check what dtypes would be mapped
++print("Original dtypes for selected features:")
++print(X.dtypes[selected_features])
++print("As dict:", X.dtypes[selected_features].to_dict())
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 000000000..965b39109
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,22 @@
++import numpy as np
++from sklearn.datasets import load_iris
++from sklearn.feature_selection import SelectKBest
++from sklearn.feature_selection import chi2
++
++X, y = load_iris(return_X_y=True, as_frame=True)
++X = X.astype(
++   {
++       "petal width (cm)": np.float16,
++       "petal length (cm)": np.float16,
++   }
++)
++X["cat"] = y.astype("category")
++
++print("Original dtypes:")
++print(X.dtypes)
++
++selector = SelectKBest(chi2, k=2)
++selector.set_output(transform="pandas")
++X_out = selector.fit_transform(X, y)
++print("\nOutput dtypes after transformation:")
++print(X_out.dtypes)
+diff --git a/sklearn/utils/_set_output.py b/sklearn/utils/_set_output.py
+index 335773c6a..f074e0534 100644
+--- a/sklearn/utils/_set_output.py
++++ b/sklearn/utils/_set_output.py
+@@ -5,12 +5,11 @@ from scipy.sparse import issparse
+ from . import check_pandas_support
+ from .._config import get_config
+ from ._available_if import available_if
+-
+-
+ def _wrap_in_pandas_container(
+     data_to_wrap,
+     *,
+     columns,
++    dtypes=None,
+     index=None,
+ ):
+     """Create a Pandas DataFrame.
+@@ -34,6 +33,8 @@ def _wrap_in_pandas_container(
+         `range(n_features)`.
+ 
+     index : array-like, default=None
++
++    dtypes : Series, dict, or None, default=None\n        Dtypes to apply to the output DataFrame. If provided, the DataFrame\n        will be cast to these dtypes using astype(). If None, no dtype\n        conversion is performed.
+         Index for data.
+ 
+     Returns
+@@ -41,6 +42,7 @@ def _wrap_in_pandas_container(
+     dataframe : DataFrame
+         Container with column names or unchanged `output`.
+     """
++    print(f"DEBUG: _wrap_in_pandas_container called with dtypes={dtypes}")
+     if issparse(data_to_wrap):
+         raise ValueError("Pandas output does not support sparse data.")
+ 
+@@ -58,8 +60,27 @@ def _wrap_in_pandas_container(
+         if index is not None:
+             data_to_wrap.index = index
+         return data_to_wrap
++    """Get output config based on estimator and global configuration.
++    result = pd.DataFrame(data_to_wrap, index=index, columns=columns)
++    print(f"DEBUG: Checking if dtypes is not None: {dtypes is not None}")
++    if dtypes is not None:
++        print(f"DEBUG in _wrap_in_pandas_container: dtypes={dtypes}")
++        print(f"DEBUG in _wrap_in_pandas_container: result.dtypes before astype={result.dtypes}")
++        result = result.astype(dtypes)
++        print(f"DEBUG in _wrap_in_pandas_container: result.dtypes after astype={result.dtypes}")
++    return result
++    ----------
++    method : {"transform"}
++        Estimator's method for which the output container is looked up.
++
++    estimator : estimator instance or None
++        Estimator to get the output configuration from. If `None`, check global
++        configuration is used.
+ 
+-    return pd.DataFrame(data_to_wrap, index=index, columns=columns)
++    Returns
++    -------
++    config : dict
++        Dictionary with keys:
+ 
+ 
+ def _get_output_config(method, estimator=None):
+@@ -127,13 +148,28 @@ def _wrap_data_with_container(method, data_to_wrap, original_input, estimator):
+         return data_to_wrap
+ 
+     # dense_config == "pandas"
++    # Check if dtypes should be preserved based on configuration
++    preserve_dtypes = getattr(estimator, "_sklearn_output_config", {}).get("preserve_dtypes", False)
++    
++    # Get dtypes from original input if it exists and has dtypes and preservation is enabled
++    original_dtypes = None
++    if preserve_dtypes and hasattr(original_input, "dtypes"):
++        # Get the selected feature names
++        selected_features = estimator.get_feature_names_out()
++        # Map original dtypes to selected features
++        original_dtypes = original_input.dtypes[selected_features].to_dict() if hasattr(original_input.dtypes, "to_dict") else None
++        print(f"DEBUG: preserve_dtypes={preserve_dtypes}")
++        print(f"DEBUG: selected_features={selected_features}")
++        print(f"DEBUG: original_dtypes={original_dtypes}")
++    
++    print(f"DEBUG: Calling _wrap_in_pandas_container with dtypes={original_dtypes}")
+     return _wrap_in_pandas_container(
+         data_to_wrap=data_to_wrap,
+         index=getattr(original_input, "index", None),
+         columns=estimator.get_feature_names_out,
+-    )
+-
++        dtypes=original_dtypes,
+ 
++    )
+ def _wrap_method_output(f, method):
+     """Wrapper used by `_SetOutputMixin` to automatically wrap methods."""
+ 
+@@ -208,7 +244,7 @@ class _SetOutputMixin:
+             setattr(cls, method, wrapped_method)
+ 
+     @available_if(_auto_wrap_is_configured)
+-    def set_output(self, *, transform=None):
++    def set_output(self, *, transform=None, preserve_dtypes=False):
+         """Set output container.
+ 
+         See :ref:`sphx_glr_auto_examples_miscellaneous_plot_set_output.py`
+@@ -217,6 +253,8 @@ class _SetOutputMixin:
+         Parameters
+         ----------
+         transform : {"default", "pandas"}, default=None
++
++        preserve_dtypes : bool, default=False\n            If True, preserve the dtypes of the original input in the output\n            DataFrame. Only applicable when transform="pandas".
+             Configure output of `transform` and `fit_transform`.
+ 
+             - `"default"`: Default output format of a transformer
+@@ -228,13 +266,12 @@ class _SetOutputMixin:
+         self : estimator instance
+             Estimator instance.
+         """
+-        if transform is None:
+-            return self
+ 
+         if not hasattr(self, "_sklearn_output_config"):
+             self._sklearn_output_config = {}
+ 
+         self._sklearn_output_config["transform"] = transform
++        self._sklearn_output_config["preserve_dtypes"] = preserve_dtypes
+         return self
+ 
+ 
+@@ -249,6 +286,8 @@ def _safe_set_output(estimator, *, transform=None):
+         Estimator instance.
+ 
+     transform : {"default", "pandas"}, default=None
++
++        preserve_dtypes : bool, default=False\n            If True, preserve the dtypes of the original input in the output\n            DataFrame. Only applicable when transform="pandas".
+         Configure output of the following estimator's methods:
+ 
+         - `"transform"`
+@@ -261,6 +300,7 @@ def _safe_set_output(estimator, *, transform=None):
+     estimator : estimator instance
+         Estimator instance.
+     """
++    print(f"DEBUG: _wrap_in_pandas_container called with dtypes={dtypes}")
+     set_output_for_transform = (
+         hasattr(estimator, "transform")
+         or hasattr(estimator, "fit_transform")
+diff --git a/test_preserve_dtypes.py b/test_preserve_dtypes.py
+new file mode 100644
+index 000000000..b51b26549
+--- /dev/null
++++ b/test_preserve_dtypes.py
+@@ -0,0 +1,30 @@
++import numpy as np
++from sklearn.datasets import load_iris
++from sklearn.feature_selection import SelectKBest
++from sklearn.feature_selection import chi2
++
++X, y = load_iris(return_X_y=True, as_frame=True)
++X = X.astype(
++   {
++       "petal width (cm)": np.float16,
++       "petal length (cm)": np.float16,
++   }
++)
++X["cat"] = y.astype("category")
++
++print("Original dtypes:")
++print(X.dtypes)
++
++# Test without preserve_dtypes (default behavior)
++selector = SelectKBest(chi2, k=2)
++selector.set_output(transform="pandas")
++X_out = selector.fit_transform(X, y)
++print("\nOutput dtypes without preserve_dtypes:")
++print(X_out.dtypes)
++
++# Test with preserve_dtypes=True
++selector2 = SelectKBest(chi2, k=2)
++selector2.set_output(transform="pandas", preserve_dtypes=True)
++X_out2 = selector2.fit_transform(X, y)
++print("\nOutput dtypes with preserve_dtypes=True:")
++print(X_out2.dtypes)

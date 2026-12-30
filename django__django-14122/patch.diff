@@ -1,0 +1,681 @@
+diff --git a/debug_get_group_by.py b/debug_get_group_by.py
+new file mode 100644
+index 0000000000..c8a78567f0
+--- /dev/null
++++ b/debug_get_group_by.py
+@@ -0,0 +1,82 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count
++
++# Create a test model
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++        ordering = ['name']
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++# Monkey patch the get_group_by method to add debug prints
++from django.db.models.sql.compiler import SQLCompiler
++original_get_group_by = SQLCompiler.get_group_by
++
++def debug_get_group_by(self, select, order_by):
++    print("=== DEBUG get_group_by ===")
++    print(f"self._meta_ordering: {self._meta_ordering}")
++    print(f"order_by: {order_by}")
++    
++    for expr, (sql, params, is_ref) in order_by:
++        print(f"Processing expr: {expr}")
++        print(f"is_ref: {is_ref}")
++        print(f"hasattr(expr, 'expression'): {hasattr(expr, 'expression')}")
++        if hasattr(expr, 'expression'):
++            print(f"hasattr(expr.expression, 'target'): {hasattr(expr.expression, 'target')}")
++            if hasattr(expr.expression, 'target') and expr.expression.target:
++                print(f"hasattr(expr.expression.target, 'name'): {hasattr(expr.expression.target, 'name')}")
++                if hasattr(expr.expression.target, 'name'):
++                    print(f"expr.expression.target.name: {expr.expression.target.name}")
++                    print(f"expr.expression.target.name in self._meta_ordering: {expr.expression.target.name in self._meta_ordering}")
++        
++        # Check the condition
++        condition = not is_ref and not (self._meta_ordering and hasattr(expr, "expression") and hasattr(expr.expression, "target") and expr.expression.target and hasattr(expr.expression.target, "name") and expr.expression.target.name in self._meta_ordering)
++        print(f"Condition result: {condition}")
++        print("---")
++    
++    result = original_get_group_by(self, select, order_by)
++    print(f"Final group_by result: {result}")
++    print("=== END DEBUG ===")
++    return result
++
++SQLCompiler.get_group_by = debug_get_group_by
++
++# Test the query
++queryset = TestModel.objects.values('name').annotate(count=Count('id'))
++compiler = SQLCompiler(queryset.query, connection, 'default')
++
++# Call pre_sql_setup first
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++
++# This should trigger the debug output
++group_by_result = compiler.get_group_by(compiler.select + extra_select, order_by)
+diff --git a/debug_group_by.py b/debug_group_by.py
+new file mode 100644
+index 0000000000..f28875c783
+--- /dev/null
++++ b/debug_group_by.py
+@@ -0,0 +1,73 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count
++
++# Create a test model
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++        ordering = ['name']  # This is the Meta.ordering that should not affect GROUP BY
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++# Test the query that should demonstrate the issue
++from django.db.models.sql.compiler import SQLCompiler
++from django.db.models.sql import Query
++
++# Create a simple query with aggregation using the ORM
++queryset = TestModel.objects.values('name').annotate(count=Count('id'))
++
++# Get the query and compiler
++query = queryset.query
++compiler = SQLCompiler(query, connection, 'default')
++
++# Check the pre_sql_setup to see if Meta.ordering is included in group_by
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++
++print("order_by:", order_by)
++print("_meta_ordering:", compiler._meta_ordering)
++
++# Debug the order_by expressions
++for expr, (sql, params, is_ref) in order_by:
++    print(f"expr: {expr}")
++    print(f"expr type: {type(expr)}")
++    print(f"hasattr(expr, 'target'): {hasattr(expr, 'target')}")
++    if hasattr(expr, 'target'):
++        print(f"expr.target: {expr.target}")
++        print(f"expr.target type: {type(expr.target)}")
++        if hasattr(expr.target, 'name'):
++            print(f"expr.target.name: {expr.target.name}")
++        else:
++            print("expr.target has no 'name' attribute")
++    else:
++        print("expr has no 'target' attribute")
++    print(f"is_ref: {is_ref}")
++    print("---")
+diff --git a/debug_orderby.py b/debug_orderby.py
+new file mode 100644
+index 0000000000..e4804ce50a
+--- /dev/null
++++ b/debug_orderby.py
+@@ -0,0 +1,64 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count
++
++# Create a test model
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++        ordering = ['name']
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++# Test the query
++from django.db.models.sql.compiler import SQLCompiler
++from django.db.models.sql import Query
++
++queryset = TestModel.objects.values('name').annotate(count=Count('id'))
++query = queryset.query
++compiler = SQLCompiler(query, connection, 'default')
++
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++
++# Debug the OrderBy object
++for expr, (sql, params, is_ref) in order_by:
++    print(f"expr: {expr}")
++    print(f"expr type: {type(expr)}")
++    print(f"dir(expr): {dir(expr)}")
++    print(f"expr.expression: {expr.expression}")
++    print(f"expr.expression type: {type(expr.expression)}")
++    print(f"hasattr(expr.expression, 'target'): {hasattr(expr.expression, 'target')}")
++    if hasattr(expr.expression, 'target'):
++        print(f"expr.expression.target: {expr.expression.target}")
++        if hasattr(expr.expression.target, 'name'):
++            print(f"expr.expression.target.name: {expr.expression.target.name}")
++            print(f"expr.expression.target.name in compiler._meta_ordering: {expr.expression.target.name in compiler._meta_ordering}")
++    print("---")
+diff --git a/django/db/models/sql/compiler.py b/django/db/models/sql/compiler.py
+index 850734709d..e40c83ceb4 100644
+--- a/django/db/models/sql/compiler.py
++++ b/django/db/models/sql/compiler.py
+@@ -128,7 +128,7 @@ class SQLCompiler:
+         for expr, (sql, params, is_ref) in order_by:
+             # Skip References to the select clause, as all expressions in the
+             # select clause are already part of the group by.
+-            if not is_ref:
++            if not is_ref and not (self._meta_ordering and hasattr(expr, "expression") and hasattr(expr.expression, "target") and expr.expression.target and hasattr(expr.expression.target, "name") and expr.expression.target.name in self._meta_ordering):
+                 expressions.extend(expr.get_group_by_cols())
+         having_group_by = self.having.get_group_by_cols() if self.having else ()
+         for expr in having_group_by:
+diff --git a/test_clearer_case.py b/test_clearer_case.py
+new file mode 100644
+index 0000000000..024b69fe15
+--- /dev/null
++++ b/test_clearer_case.py
+@@ -0,0 +1,73 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count
++
++# Create a test model WITHOUT Meta.ordering
++class TestModelNoOrdering(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++
++# Create a test model WITH Meta.ordering
++class TestModelWithOrdering(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++        ordering = ['name']
++
++# Create the tables
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModelNoOrdering)
++    schema_editor.create_model(TestModelWithOrdering)
++
++from django.db.models.sql.compiler import SQLCompiler
++
++# Test with model that has no Meta.ordering
++print("=== Model WITHOUT Meta.ordering ===")
++queryset = TestModelNoOrdering.objects.values('value').annotate(count=Count('id'))
++compiler = SQLCompiler(queryset.query, connection, 'default')
++
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++print("order_by:", order_by)
++print("_meta_ordering:", compiler._meta_ordering)
++sql, params = compiler.as_sql()
++print("SQL:", sql)
++print()
++
++# Test with model that has Meta.ordering
++print("=== Model WITH Meta.ordering ===")
++queryset = TestModelWithOrdering.objects.values('value').annotate(count=Count('id'))
++compiler = SQLCompiler(queryset.query, connection, 'default')
++
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++print("order_by:", order_by)
++print("_meta_ordering:", compiler._meta_ordering)
++sql, params = compiler.as_sql()
++print("SQL:", sql)
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..5bb389240b
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,74 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count
++
++# Create a test model WITH Meta.ordering
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    category = models.CharField(max_length=50)
++    
++    class Meta:
++        app_label = 'test_app'
++        ordering = ['name', 'value']  # Multiple Meta.ordering fields
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++from django.db.models.sql.compiler import SQLCompiler
++
++print("=== Edge Case 1: Multiple Meta.ordering fields ===")
++queryset = TestModel.objects.values('category').annotate(count=Count('id'))
++compiler = SQLCompiler(queryset.query, connection, 'default')
++
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++print("order_by:", order_by)
++print("_meta_ordering:", compiler._meta_ordering)
++sql, params = compiler.as_sql()
++print("SQL:", sql)
++
++# Check if Meta.ordering fields are in GROUP BY
++if '"test_app_testmodel"."name"' in sql or '"test_app_testmodel"."value"' in sql:
++    print("❌ ISSUE: Meta.ordering fields are incorrectly included in GROUP BY")
++else:
++    print("✅ SUCCESS: Meta.ordering fields are correctly NOT included in GROUP BY")
++
++print("\n=== Edge Case 2: Explicit order_by should still work ===")
++queryset = TestModel.objects.values('category').annotate(count=Count('id')).order_by('category')
++compiler = SQLCompiler(queryset.query, connection, 'default')
++
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++print("order_by:", order_by)
++print("_meta_ordering:", compiler._meta_ordering)
++sql, params = compiler.as_sql()
++print("SQL:", sql)
++
++# Check if explicit order_by field is in GROUP BY (it should be, since it's also in SELECT)
++if '"test_app_testmodel"."category"' in sql:
++    print("✅ SUCCESS: Explicit order_by field is correctly included in GROUP BY")
++else:
++    print("❌ ISSUE: Explicit order_by field is missing from GROUP BY")
+diff --git a/test_final_verification.py b/test_final_verification.py
+new file mode 100644
+index 0000000000..b75e4ec283
+--- /dev/null
++++ b/test_final_verification.py
+@@ -0,0 +1,60 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count
++
++# Create a test model WITH Meta.ordering
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    category = models.CharField(max_length=50)
++    
++    class Meta:
++        app_label = 'test_app'
++        ordering = ['name']  # This should NOT be in GROUP BY
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++from django.db.models.sql.compiler import SQLCompiler
++
++# Test case: Group by category, but Meta.ordering is 'name'
++# The 'name' field should NOT be in the GROUP BY clause
++print("=== Test: Group by 'category', Meta.ordering is 'name' ===")
++queryset = TestModel.objects.values('category').annotate(count=Count('id'))
++compiler = SQLCompiler(queryset.query, connection, 'default')
++
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++print("order_by:", order_by)
++print("_meta_ordering:", compiler._meta_ordering)
++sql, params = compiler.as_sql()
++print("SQL:", sql)
++
++# Check if 'name' is in the GROUP BY clause (it shouldn't be)
++if '"test_app_testmodel"."name"' in sql:
++    print("❌ ISSUE: Meta.ordering field 'name' is incorrectly included in GROUP BY")
++else:
++    print("✅ SUCCESS: Meta.ordering field 'name' is correctly NOT included in GROUP BY")
+diff --git a/test_group_by_issue.py b/test_group_by_issue.py
+new file mode 100644
+index 0000000000..9aa0c9320f
+--- /dev/null
++++ b/test_group_by_issue.py
+@@ -0,0 +1,66 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count
++
++# Create a test model
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++        ordering = ['name']  # This is the Meta.ordering that should not affect GROUP BY
++    
++    def __str__(self):
++        return self.name
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++# Test the query that should demonstrate the issue
++from django.db.models.sql.compiler import SQLCompiler
++from django.db.models.sql import Query
++
++# Create a simple query with aggregation using the ORM
++queryset = TestModel.objects.values('name').annotate(count=Count('id'))
++
++# Get the query and compiler
++query = queryset.query
++compiler = SQLCompiler(query, connection, 'default')
++
++# Check the pre_sql_setup to see if Meta.ordering is included in group_by
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++
++print("order_by:", order_by)
++print("group_by:", group_by)
++
++# Check if _meta_ordering is set
++print("_meta_ordering:", compiler._meta_ordering)
++
++# Get the SQL to see the actual GROUP BY clause
++sql, params = compiler.as_sql()
++print("SQL:", sql)
+diff --git a/test_specific_case.py b/test_specific_case.py
+new file mode 100644
+index 0000000000..81f62e01ed
+--- /dev/null
++++ b/test_specific_case.py
+@@ -0,0 +1,68 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count, Value
++
++# Create a test model
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++        ordering = ['name']
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++# Test a case that should demonstrate the issue more clearly
++# Let's try a case with explicit order_by that should override Meta.ordering
++from django.db.models.sql.compiler import SQLCompiler
++
++# Case 1: Explicit order_by that's different from Meta.ordering
++queryset = TestModel.objects.annotate(count=Count('id')).order_by('value')
++compiler = SQLCompiler(queryset.query, connection, 'default')
++
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++
++print("=== Case 1: Explicit order_by('value') ===")
++print("order_by:", order_by)
++print("_meta_ordering:", compiler._meta_ordering)
++sql, params = compiler.as_sql()
++print("SQL:", sql)
++print()
++
++# Case 2: No explicit ordering (should use Meta.ordering)
++queryset = TestModel.objects.annotate(count=Count('id'))
++compiler = SQLCompiler(queryset.query, connection, 'default')
++
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++
++print("=== Case 2: No explicit ordering (uses Meta.ordering) ===")
++print("order_by:", order_by)
++print("_meta_ordering:", compiler._meta_ordering)
++sql, params = compiler.as_sql()
++print("SQL:", sql)
+diff --git a/test_without_select.py b/test_without_select.py
+new file mode 100644
+index 0000000000..55c49ab502
+--- /dev/null
++++ b/test_without_select.py
+@@ -0,0 +1,54 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++    ],
++    SECRET_KEY='test-secret-key',
++)
++
++django.setup()
++
++from django.db import models
++from django.db.models import Count
++
++# Create a test model
++class TestModel(models.Model):
++    name = models.CharField(max_length=100)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = 'test_app'
++        ordering = ['name']
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TestModel)
++
++# Test query without the field in select - just aggregate on the whole table
++from django.db.models.sql.compiler import SQLCompiler
++
++queryset = TestModel.objects.annotate(count=Count('id'))
++compiler = SQLCompiler(queryset.query, connection, 'default')
++
++extra_select, order_by, group_by = compiler.pre_sql_setup()
++
++print("order_by:", order_by)
++print("_meta_ordering:", compiler._meta_ordering)
++
++# Get the SQL to see the actual GROUP BY clause
++sql, params = compiler.as_sql()
++print("SQL:", sql)

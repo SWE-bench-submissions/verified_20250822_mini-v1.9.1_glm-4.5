@@ -1,0 +1,200 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..649e472469
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,100 @@
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++from django.db.models.functions import TruncDate, TruncTime
++from django.db.models import Count
++import pytz
++from datetime import datetime
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        USE_TZ=True,
++        SECRET_KEY='test-secret-key',
++        INSTALLED_APPS=['__main__'],
++    )
++
++django.setup()
++
++# Create a test model
++class TimeSlots(models.Model):
++    start_at = models.DateTimeField()
++    
++    class Meta:
++        app_label = '__main__'
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TimeSlots)
++
++# Create test records with different times
++from django.utils import timezone
++import pytz
++
++# Create a test record with a specific time
++test_time = datetime(2023, 12, 25, 15, 30, 45, tzinfo=pytz.UTC)
++TimeSlots.objects.create(start_at=test_time)
++
++# Test cases
++print("=== Testing TruncDate with different timezones ===")
++
++# Test 1: TruncDate with New York timezone
++tz_ny = pytz.timezone("America/New_York")
++result_ny = (
++    TimeSlots.objects.annotate(start_date=TruncDate("start_at", tzinfo=tz_ny))
++    .values("start_date")
++    .first()
++)
++print(f"New York timezone result: {result_ny['start_date']}")
++print(f"NY SQL: {str(TimeSlots.objects.annotate(start_date=TruncDate('start_at', tzinfo=tz_ny)).values('start_date').query)}")
++
++# Test 2: TruncDate with Tokyo timezone
++tz_tokyo = pytz.timezone("Asia/Tokyo")
++result_tokyo = (
++    TimeSlots.objects.annotate(start_date=TruncDate("start_at", tzinfo=tz_tokyo))
++    .values("start_date")
++    .first()
++)
++print(f"Tokyo timezone result: {result_tokyo['start_date']}")
++print(f"Tokyo SQL: {str(TimeSlots.objects.annotate(start_date=TruncDate('start_at', tzinfo=tz_tokyo)).values('start_date').query)}")
++
++# Test 3: TruncDate with None tzinfo (should use current timezone)
++result_none = (
++    TimeSlots.objects.annotate(start_date=TruncDate("start_at", tzinfo=None))
++    .values("start_date")
++    .first()
++)
++print(f"None tzinfo result: {result_none['start_date']}")
++print(f"None SQL: {str(TimeSlots.objects.annotate(start_date=TruncDate('start_at', tzinfo=None)).values('start_date').query)}")
++
++print("\n=== Testing TruncTime with different timezones ===")
++
++# Test 4: TruncTime with New York timezone
++result_time_ny = (
++    TimeSlots.objects.annotate(start_time=TruncTime("start_at", tzinfo=tz_ny))
++    .values("start_time")
++    .first()
++)
++print(f"New York timezone time result: {result_time_ny['start_time']}")
++print(f"NY Time SQL: {str(TimeSlots.objects.annotate(start_time=TruncTime('start_at', tzinfo=tz_ny)).values('start_time').query)}")
++
++# Test 5: TruncTime with Tokyo timezone
++result_time_tokyo = (
++    TimeSlots.objects.annotate(start_time=TruncTime("start_at", tzinfo=tz_tokyo))
++    .values("start_time")
++    .first()
++)
++print(f"Tokyo timezone time result: {result_time_tokyo['start_time']}")
++print(f"Tokyo Time SQL: {str(TimeSlots.objects.annotate(start_time=TruncTime('start_at', tzinfo=tz_tokyo)).values('start_time').query)}")
++
++print("\n=== All tests completed successfully! ===")
+diff --git a/django/db/models/functions/datetime.py b/django/db/models/functions/datetime.py
+index b6594b043b..6828980733 100644
+--- a/django/db/models/functions/datetime.py
++++ b/django/db/models/functions/datetime.py
+@@ -292,7 +292,7 @@ class TruncDate(TruncBase):
+     def as_sql(self, compiler, connection):
+         # Cast to date rather than truncate to date.
+         lhs, lhs_params = compiler.compile(self.lhs)
+-        tzname = timezone.get_current_timezone_name() if settings.USE_TZ else None
++        tzname = self.get_tzname()
+         sql = connection.ops.datetime_cast_date_sql(lhs, tzname)
+         return sql, lhs_params
+ 
+@@ -305,7 +305,7 @@ class TruncTime(TruncBase):
+     def as_sql(self, compiler, connection):
+         # Cast to time rather than truncate to time.
+         lhs, lhs_params = compiler.compile(self.lhs)
+-        tzname = timezone.get_current_timezone_name() if settings.USE_TZ else None
++        tzname = self.get_tzname()
+         sql = connection.ops.datetime_cast_time_sql(lhs, tzname)
+         return sql, lhs_params
+ 
+diff --git a/test_trunc_issue.py b/test_trunc_issue.py
+new file mode 100644
+index 0000000000..3f7f39c720
+--- /dev/null
++++ b/test_trunc_issue.py
+@@ -0,0 +1,66 @@
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++from django.db.models.functions import TruncDate
++from django.db.models import Count
++import pytz
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        USE_TZ=True,
++        SECRET_KEY='test-secret-key',
++        INSTALLED_APPS=['__main__'],
++    )
++
++django.setup()
++
++# Create a test model
++class TimeSlots(models.Model):
++    start_at = models.DateTimeField()
++    
++    class Meta:
++        app_label = '__main__'
++
++# Create the table
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(TimeSlots)
++
++# Test the issue
++from django.utils import timezone
++from django.db import connection
++
++# Create a test record
++now = timezone.now()
++TimeSlots.objects.create(start_at=now)
++
++# Test with different timezone
++tz = pytz.timezone("America/New_York")
++
++# This should work but currently doesn't respect the tzinfo parameter
++try:
++    result = (
++        TimeSlots.objects.annotate(start_date=TruncDate("start_at", tzinfo=tz))
++        .values("start_date")
++        .annotate(timeslot_count=Count("id"))
++        .values("start_date", "timeslot_count")
++    )
++    print("Query executed successfully")
++    print("Result:", list(result))
++    
++    # Let's also check the SQL generated to see if timezone is being used
++    query = str(result.query)
++    print("SQL Query:", query)
++    
++except Exception as e:
++    print("Error:", e)

@@ -1,0 +1,280 @@
+diff --git a/django/db/models/fields/reverse_related.py b/django/db/models/fields/reverse_related.py
+index ccc2223a5f..65950590e2 100644
+--- a/django/db/models/fields/reverse_related.py
++++ b/django/db/models/fields/reverse_related.py
+@@ -310,7 +310,7 @@ class ManyToManyRel(ForeignObjectRel):
+     def identity(self):
+         return super().identity + (
+             self.through,
+-            self.through_fields,
++            make_hashable(self.through_fields),
+             self.db_constraint,
+         )
+ 
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..1a294d4d41
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,110 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        '__main__',
++    ],
++    USE_TZ=True,
++)
++
++django.setup()
++
++from django.db import models
++
++class Parent(models.Model):
++    name = models.CharField(max_length=256)
++
++class ProxyParent(Parent):
++    class Meta:
++        proxy = True
++
++class Child(models.Model):
++    parent = models.ForeignKey(Parent, on_delete=models.CASCADE)
++    
++    # Test case 1: through_fields as list (original issue)
++    m2m_with_list = models.ManyToManyField(
++        to=Parent,
++        through="ManyToManyModel",
++        through_fields=['child', 'parent'],
++        related_name="test_list"
++    )
++    
++    # Test case 2: through_fields as tuple
++    m2m_with_tuple = models.ManyToManyField(
++        to=Parent,
++        through="ManyToManyModel2",
++        through_fields=('child', 'parent'),
++        related_name="test_tuple"
++    )
++    
++    # Test case 3: through_fields as None (default)
++    m2m_with_none = models.ManyToManyField(
++        to=Parent,
++        through="ManyToManyModel3",
++        related_name="test_none"
++    )
++
++class ManyToManyModel(models.Model):
++    parent = models.ForeignKey(Parent, on_delete=models.CASCADE, related_name='+')
++    child = models.ForeignKey(Child, on_delete=models.CASCADE, related_name='+')
++    second_child = models.ForeignKey(Child, on_delete=models.CASCADE, null=True, default=None)
++
++class ManyToManyModel2(models.Model):
++    parent = models.ForeignKey(Parent, on_delete=models.CASCADE, related_name='+')
++    child = models.ForeignKey(Child, on_delete=models.CASCADE, related_name='+')
++
++class ManyToManyModel3(models.Model):
++    parent = models.ForeignKey(Parent, on_delete=models.CASCADE, related_name='+')
++    child = models.ForeignKey(Child, on_delete=models.CASCADE, related_name='+')
++
++# Test hashing of ManyToManyRel objects
++print("Testing ManyToManyRel hashing...")
++
++try:
++    # Get the ManyToManyRel objects
++    m2m_list_rel = Child._meta.get_field('m2m_with_list').remote_field
++    m2m_tuple_rel = Child._meta.get_field('m2m_with_tuple').remote_field
++    m2m_none_rel = Child._meta.get_field('m2m_with_none').remote_field
++    
++    # Test hashing
++    hash_list = hash(m2m_list_rel)
++    hash_tuple = hash(m2m_tuple_rel)
++    hash_none = hash(m2m_none_rel)
++    
++    print(f"Hash for list through_fields: {hash_list}")
++    print(f"Hash for tuple through_fields: {hash_tuple}")
++    print(f"Hash for None through_fields: {hash_none}")
++    
++    # Test equality
++    print(f"List rel equals itself: {m2m_list_rel == m2m_list_rel}")
++    print(f"Tuple rel equals itself: {m2m_tuple_rel == m2m_tuple_rel}")
++    print(f"None rel equals itself: {m2m_none_rel == m2m_none_rel}")
++    
++    print("SUCCESS: All hashing tests passed!")
++    
++except Exception as e:
++    print(f"ERROR: {e}")
++    sys.exit(1)
++
++# Run Django checks
++print("\nRunning Django checks...")
++try:
++    from django.core.management import execute_from_command_line
++    execute_from_command_line(['manage.py', 'check'])
++    print("SUCCESS: Django checks passed!")
++except Exception as e:
++    print(f"ERROR in Django checks: {e}")
++    sys.exit(1)
+diff --git a/test_proxy_model_issue.py b/test_proxy_model_issue.py
+new file mode 100644
+index 0000000000..5ace236c93
+--- /dev/null
++++ b/test_proxy_model_issue.py
+@@ -0,0 +1,83 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        '__main__',
++    ],
++    USE_TZ=True,
++)
++
++django.setup()
++
++from django.db import models
++
++# Exact reproduction from the PR description
++class Parent(models.Model):
++    name = models.CharField(max_length=256)
++
++class ProxyParent(Parent):
++    class Meta:
++        proxy = True
++
++class Child(models.Model):
++    parent = models.ForeignKey(Parent, on_delete=models.CASCADE)
++    many_to_many_field = models.ManyToManyField(
++        to=Parent,
++        through="ManyToManyModel",
++        through_fields=['child', 'parent'],
++        related_name="something"
++    )
++
++class ManyToManyModel(models.Model):
++    parent = models.ForeignKey(Parent, on_delete=models.CASCADE, related_name='+')
++    child = models.ForeignKey(Child, on_delete=models.CASCADE, related_name='+')
++    second_child = models.ForeignKey(Child, on_delete=models.CASCADE, null=True, default=None)
++
++print("Testing the exact issue from PR description...")
++print("through_fields value:", Child._meta.get_field('many_to_many_field').remote_field.through_fields)
++print("through_fields type:", type(Child._meta.get_field('many_to_many_field').remote_field.through_fields))
++
++# This should work now (was failing before the fix)
++try:
++    # Get the ManyToManyRel object
++    m2m_rel = Child._meta.get_field('many_to_many_field').remote_field
++    
++    # Test hashing (this was failing before)
++    hash_value = hash(m2m_rel)
++    print(f"SUCCESS: Hashing worked! Hash value: {hash_value}")
++    
++    # Test identity tuple (this contains the through_fields)
++    identity = m2m_rel.identity
++    print(f"Identity tuple length: {len(identity)}")
++    print(f"through_fields in identity: {identity[10]}")  # through_fields is at index 10
++    
++    # Test that the identity can be hashed
++    identity_hash = hash(identity)
++    print(f"SUCCESS: Identity tuple can be hashed! Hash value: {identity_hash}")
++    
++    # Test Django model checks (this was failing before)
++    from django.core.management import execute_from_command_line
++    print("Running Django model checks...")
++    execute_from_command_line(['manage.py', 'check'])
++    print("SUCCESS: Django model checks passed!")
++    
++    print("\nAll tests passed! The fix is working correctly.")
++    
++except Exception as e:
++    print(f"ERROR: {e}")
++    import traceback
++    traceback.print_exc()
++    sys.exit(1)
+diff --git a/test_reproduce_issue.py b/test_reproduce_issue.py
+new file mode 100644
+index 0000000000..edf9186084
+--- /dev/null
++++ b/test_reproduce_issue.py
+@@ -0,0 +1,56 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[
++        'django.contrib.contenttypes',
++        'django.contrib.auth',
++        '__main__',
++    ],
++    USE_TZ=True,
++)
++
++django.setup()
++
++from django.db import models
++
++class Parent(models.Model):
++    name = models.CharField(max_length=256)
++
++class ProxyParent(Parent):
++    class Meta:
++        proxy = True
++
++class Child(models.Model):
++    parent = models.ForeignKey(Parent, on_delete=models.CASCADE)
++    many_to_many_field = models.ManyToManyField(
++        to=Parent,
++        through="ManyToManyModel",
++        through_fields=['child', 'parent'],
++        related_name="something"
++    )
++
++class ManyToManyModel(models.Model):
++    parent = models.ForeignKey(Parent, on_delete=models.CASCADE, related_name='+')
++    child = models.ForeignKey(Child, on_delete=models.CASCADE, related_name='+')
++    second_child = models.ForeignKey(Child, on_delete=models.CASCADE, null=True, default=None)
++
++# This should trigger the error if the fix is not applied
++print("Running model checks...")
++try:
++    from django.core.management import execute_from_command_line
++    execute_from_command_line(['manage.py', 'check'])
++    print("SUCCESS: Model checks passed without error!")
++except Exception as e:
++    print(f"ERROR: {e}")
++    sys.exit(1)

@@ -1,0 +1,577 @@
+diff --git a/django/contrib/staticfiles/storage.py b/django/contrib/staticfiles/storage.py
+index 494890cc23..ed7c8dd78f 100644
+--- a/django/contrib/staticfiles/storage.py
++++ b/django/contrib/staticfiles/storage.py
+@@ -226,17 +226,23 @@ class HashedFilesMixin:
+             path for path in paths
+             if matches_patterns(path, self._patterns)
+         ]
++        # Track which files have been yielded to avoid duplicates
++        yielded_files = set()
+         # Do a single pass first. Post-process all files once, then repeat for
+         # adjustable files.
+         for name, hashed_name, processed, _ in self._post_process(paths, adjustable_paths, hashed_files):
+-            yield name, hashed_name, processed
++            if name not in yielded_files:
++                yielded_files.add(name)
++                yield name, hashed_name, processed
+ 
+         paths = {path: paths[path] for path in adjustable_paths}
+ 
+         for i in range(self.max_post_process_passes):
+             substitutions = False
+             for name, hashed_name, processed, subst in self._post_process(paths, adjustable_paths, hashed_files):
+-                yield name, hashed_name, processed
++                if name not in yielded_files:
++                    yielded_files.add(name)
++                    yield name, hashed_name, processed
+                 substitutions = substitutions or subst
+ 
+             if not substitutions:
+diff --git a/fix_post_process.py b/fix_post_process.py
+new file mode 100644
+index 0000000000..c6b3da4610
+--- /dev/null
++++ b/fix_post_process.py
+@@ -0,0 +1,42 @@
++#!/usr/bin/env python
++"""
++Script to fix the duplicate yielding issue in HashedFilesMixin.post_process()
++"""
++import re
++
++def fix_post_process_method():
++    with open('./django/contrib/staticfiles/storage.py', 'r') as f:
++        content = f.read()
++    
++    # Find the post_process method and make the necessary changes
++    # Pattern to match the method signature
++    method_pattern = r'(    def post_process\(self, paths, dry_run=False, \*\*options\):\s*"""[\s\S]*?"""\s*# don\'t even dare to process the files if we\'re in dry run mode\s*if dry_run:\s*return\s*# where to store the new paths\s*hashed_files = \{\}\s*# build a list of adjustable files\s*adjustable_paths = \[\s*path for path in paths\s*if matches_patterns\(path, self\._patterns\)\s*\])'
++    
++    # Replacement with the yielded_files set added
++    replacement = r'\1\n        # Track which files have been yielded to avoid duplicates\n        yielded_files = set()'
++    
++    # Apply the first replacement
++    content = re.sub(method_pattern, replacement, content, flags=re.MULTILINE)
++    
++    # Now fix the first yield statement
++    content = re.sub(
++        r'(\s+for name, hashed_name, processed, _ in self\._post_process\(paths, adjustable_paths, hashed_files\):\s*)(yield name, hashed_name, processed)',
++        r'\1if name not in yielded_files:\n                yielded_files.add(name)\n                \2',
++        content
++    )
++    
++    # Now fix the second yield statement (in the loop)
++    content = re.sub(
++        r'(\s+for name, hashed_name, processed, subst in self\._post_process\(paths, adjustable_paths, hashed_files\):\s*)(yield name, hashed_name, processed)',
++        r'\1if name not in yielded_files:\n                    yielded_files.add(name)\n                    \2',
++        content
++    )
++    
++    # Write the fixed content back
++    with open('./django/contrib/staticfiles/storage.py', 'w') as f:
++        f.write(content)
++    
++    print("Fixed post_process method successfully")
++
++if __name__ == '__main__':
++    fix_post_process_method()
+diff --git a/new_post_process.py b/new_post_process.py
+new file mode 100644
+index 0000000000..e374bbf0d1
+--- /dev/null
++++ b/new_post_process.py
+@@ -0,0 +1,54 @@
++    def post_process(self, paths, dry_run=False, **options):
++        """
++        Post process the given dictionary of files (called from collectstatic).
++
++        Processing is actually two separate operations:
++
++        1. renaming files to include a hash of their content for cache-busting,
++           and copying those files to the target storage.
++        2. adjusting files which contain references to other files so they
++           refer to the cache-busting filenames.
++
++        If either of these are performed on a file, then that file is considered
++        post-processed.
++        """
++        # don't even dare to process the files if we're in dry run mode
++        if dry_run:
++            return
++
++        # where to store the new paths
++        hashed_files = {}
++
++        # build a list of adjustable files
++        adjustable_paths = [
++            path for path in paths
++            if matches_patterns(path, self._patterns)
++        ]
++        # Track which files have been yielded to avoid duplicates
++        yielded_files = set()
++
++        # Do a single pass first. Post-process all files once, then repeat for
++        # adjustable files.
++        for name, hashed_name, processed, _ in self._post_process(paths, adjustable_paths, hashed_files):
++            if name not in yielded_files:
++                yielded_files.add(name)
++                yield name, hashed_name, processed
++
++        paths = {path: paths[path] for path in adjustable_paths}
++
++        for i in range(self.max_post_process_passes):
++            substitutions = False
++            for name, hashed_name, processed, subst in self._post_process(paths, adjustable_paths, hashed_files):
++                if name not in yielded_files:
++                    yielded_files.add(name)
++                    yield name, hashed_name, processed
++                substitutions = substitutions or subst
++
++            if not substitutions:
++                break
++
++        if substitutions:
++            yield 'All', None, RuntimeError('Max post-process passes exceeded.')
++
++        # Store the processed paths
++        self.hashed_files.update(hashed_files)
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 0000000000..55b808accd
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,159 @@
++#!/usr/bin/env python
++"""
++Comprehensive test to ensure the fix works in various scenarios.
++"""
++import os
++import sys
++import tempfile
++
++# Add the Django path
++sys.path.insert(0, '/home/vagrant/django')
++
++# Configure minimal Django settings
++from django.conf import settings
++
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        MEDIA_ROOT=tempfile.mkdtemp(),
++        MEDIA_URL='/media/',
++        STATIC_ROOT=tempfile.mkdtemp(),
++        STATIC_URL='/static/',
++        SECRET_KEY='test-key-for-comprehensive-test',
++    )
++
++# Now import what we need
++from django.contrib.staticfiles.storage import HashedFilesMixin
++from django.core.files.storage import FileSystemStorage
++
++class TestStorage(HashedFilesMixin, FileSystemStorage):
++    """Test storage that inherits from HashedFilesMixin."""
++    pass
++
++def test_multiple_css_files():
++    """Test with multiple CSS files that reference each other."""
++    
++    # Create a temporary directory with some test files
++    temp_dir = tempfile.mkdtemp()
++    print(f"Using temp directory: {temp_dir}")
++    
++    # Create CSS files that reference each other
++    css1_content = """
++    @import url('css2.css');
++    body {
++        background: url('images/bg.png');
++    }
++    """
++    
++    css2_content = """
++    .header {
++        background: url('images/header.png');
++    }
++    """
++    
++    css1_file = os.path.join(temp_dir, 'css1.css')
++    css2_file = os.path.join(temp_dir, 'css2.css')
++    
++    with open(css1_file, 'w') as f:
++        f.write(css1_content)
++    with open(css2_file, 'w') as f:
++        f.write(css2_content)
++    
++    # Create image files
++    img_dir = os.path.join(temp_dir, 'images')
++    os.makedirs(img_dir, exist_ok=True)
++    
++    bg_file = os.path.join(img_dir, 'bg.png')
++    header_file = os.path.join(img_dir, 'header.png')
++    
++    with open(bg_file, 'wb') as f:
++        f.write(b'fake bg image content')
++    with open(header_file, 'wb') as f:
++        f.write(b'fake header image content')
++    
++    # Create storage instance
++    storage = TestStorage(location=temp_dir)
++    
++    # Mock the paths dictionary
++    paths = {
++        'css1.css': (storage, css1_file),
++        'css2.css': (storage, css2_file),
++        'images/bg.png': (storage, bg_file),
++        'images/header.png': (storage, header_file),
++    }
++    
++    print("\nProcessing files...")
++    
++    # Collect all yielded items
++    yielded_items = []
++    for item in storage.post_process(paths, dry_run=False):
++        yielded_items.append(item)
++        print(f"Yielded: {item}")
++    
++    # Check for duplicates
++    names = [item[0] for item in yielded_items if item[0] != 'All']
++    print(f"\nAll yielded names: {names}")
++    
++    duplicates = set([name for name in names if names.count(name) > 1])
++    if duplicates:
++        print(f"DUPLICATE YIELDS FOUND: {duplicates}")
++        for name in duplicates:
++            count = names.count(name)
++            print(f"  - '{name}' was yielded {count} times")
++        return True
++    else:
++        print("No duplicate yields found")
++        return False
++
++def test_no_adjustable_files():
++    """Test with files that don't need adjustments (no CSS files)."""
++    
++    # Create a temporary directory with non-adjustable files
++    temp_dir = tempfile.mkdtemp()
++    print(f"\nUsing temp directory for non-adjustable test: {temp_dir}")
++    
++    # Create simple non-CSS files
++    js_file = os.path.join(temp_dir, 'script.js')
++    txt_file = os.path.join(temp_dir, 'readme.txt')
++    
++    with open(js_file, 'w') as f:
++        f.write('console.log("hello");')
++    with open(txt_file, 'w') as f:
++        f.write('This is a readme file.')
++    
++    # Create storage instance
++    storage = TestStorage(location=temp_dir)
++    
++    # Mock the paths dictionary
++    paths = {
++        'script.js': (storage, js_file),
++        'readme.txt': (storage, txt_file),
++    }
++    
++    print("\nProcessing non-adjustable files...")
++    
++    # Collect all yielded items
++    yielded_items = []
++    for item in storage.post_process(paths, dry_run=False):
++        yielded_items.append(item)
++        print(f"Yielded: {item}")
++    
++    # Check for duplicates
++    names = [item[0] for item in yielded_items if item[0] != 'All']
++    print(f"\nAll yielded names: {names}")
++    
++    duplicates = set([name for name in names if names.count(name) > 1])
++    if duplicates:
++        print(f"DUPLICATE YIELDS FOUND: {duplicates}")
++        return True
++    else:
++        print("No duplicate yields found")
++        return False
++
++if __name__ == '__main__':
++    test1_failed = test_multiple_css_files()
++    test2_failed = test_no_adjustable_files()
++    
++    overall_result = test1_failed or test2_failed
++    print(f"\nOverall test result: {'FAILED' if overall_result else 'PASSED'}")
++    sys.exit(1 if overall_result else 0)
+diff --git a/test_minimal.py b/test_minimal.py
+new file mode 100644
+index 0000000000..4e17d34552
+--- /dev/null
++++ b/test_minimal.py
+@@ -0,0 +1,92 @@
++#!/usr/bin/env python
++"""
++Minimal test to reproduce the duplicate yielding issue with proper Django setup.
++"""
++import os
++import sys
++import tempfile
++
++# Add the Django path
++sys.path.insert(0, '/home/vagrant/django')
++
++# Configure minimal Django settings
++from django.conf import settings
++
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        MEDIA_ROOT=tempfile.mkdtemp(),
++        MEDIA_URL='/media/',
++        STATIC_ROOT=tempfile.mkdtemp(),
++        STATIC_URL='/static/',
++        SECRET_KEY='test-key-for-reproduction',
++    )
++
++# Now import what we need
++from django.contrib.staticfiles.storage import HashedFilesMixin
++from django.core.files.storage import FileSystemStorage
++
++class TestStorage(HashedFilesMixin, FileSystemStorage):
++    """Test storage that inherits from HashedFilesMixin."""
++    pass
++
++def test_duplicate_yields():
++    """Test that demonstrates the duplicate yielding issue."""
++    
++    # Create a temporary directory with some test files
++    temp_dir = tempfile.mkdtemp()
++    print(f"Using temp directory: {temp_dir}")
++    
++    # Create a simple CSS file
++    css_content = """
++    body {
++        background: url('images/bg.png');
++    }
++    """
++    
++    css_file = os.path.join(temp_dir, 'test.css')
++    with open(css_file, 'w') as f:
++        f.write(css_content)
++    
++    # Create a simple image file
++    img_file = os.path.join(temp_dir, 'images', 'bg.png')
++    os.makedirs(os.path.dirname(img_file), exist_ok=True)
++    with open(img_file, 'wb') as f:
++        f.write(b'fake image content')
++    
++    # Create storage instance
++    storage = TestStorage(location=temp_dir)
++    
++    # Mock the paths dictionary that collectstatic would pass
++    paths = {
++        'test.css': (storage, css_file),
++        'images/bg.png': (storage, img_file),
++    }
++    
++    print("\nProcessing files...")
++    
++    # Collect all yielded items
++    yielded_items = []
++    for item in storage.post_process(paths, dry_run=False):
++        yielded_items.append(item)
++        print(f"Yielded: {item}")
++    
++    # Check for duplicates
++    names = [item[0] for item in yielded_items if item[0] != 'All']
++    print(f"\nAll yielded names: {names}")
++    
++    duplicates = set([name for name in names if names.count(name) > 1])
++    if duplicates:
++        print(f"DUPLICATE YIELDS FOUND: {duplicates}")
++        for name in duplicates:
++            count = names.count(name)
++            print(f"  - '{name}' was yielded {count} times")
++        return True
++    else:
++        print("No duplicate yields found")
++        return False
++
++if __name__ == '__main__':
++    has_duplicates = test_duplicate_yields()
++    print(f"\nTest result: {'FAILED' if has_duplicates else 'PASSED'}")
++    sys.exit(1 if has_duplicates else 0)
+diff --git a/test_reproduce_issue.py b/test_reproduce_issue.py
+new file mode 100644
+index 0000000000..a322cb515a
+--- /dev/null
++++ b/test_reproduce_issue.py
+@@ -0,0 +1,84 @@
++#!/usr/bin/env python
++"""
++Script to reproduce the issue with HashedFilesMixin yielding the same file multiple times.
++"""
++import os
++import sys
++import tempfile
++from io import StringIO
++
++# Add the Django path
++sys.path.insert(0, '/home/vagrant/django')
++
++# Set up minimal Django environment
++os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tests.settings')
++
++import django
++from django.conf import settings
++from django.contrib.staticfiles.storage import ManifestStaticFilesStorage
++
++# Configure minimal settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        STATIC_ROOT=tempfile.mkdtemp(),
++        STATIC_URL='/static/',
++        INSTALLED_APPS=[
++            'django.contrib.staticfiles',
++            'django.contrib.admin',
++        ],
++    )
++
++django.setup()
++
++def test_duplicate_yields():
++    """Test that demonstrates the duplicate yielding issue."""
++    
++    # Create a temporary directory with some test files
++    temp_dir = tempfile.mkdtemp()
++    css_content = """
++    body {
++        background: url('images/bg.png');
++    }
++    """
++    
++    css_file = os.path.join(temp_dir, 'test.css')
++    with open(css_file, 'w') as f:
++        f.write(css_content)
++    
++    # Create a simple image file
++    img_file = os.path.join(temp_dir, 'images', 'bg.png')
++    os.makedirs(os.path.dirname(img_file), exist_ok=True)
++    with open(img_file, 'wb') as f:
++        f.write(b'fake image content')
++    
++    # Create storage instance
++    storage = ManifestStaticFilesStorage()
++    
++    # Mock the paths dictionary that collectstatic would pass
++    paths = {
++        'test.css': (storage, css_file),
++        'images/bg.png': (storage, img_file),
++    }
++    
++    # Collect all yielded items
++    yielded_items = []
++    for item in storage.post_process(paths, dry_run=False):
++        yielded_items.append(item)
++        print(f"Yielded: {item}")
++    
++    # Check for duplicates
++    names = [item[0] for item in yielded_items if item[0] != 'All']
++    print(f"\nAll yielded names: {names}")
++    
++    duplicates = set([name for name in names if names.count(name) > 1])
++    if duplicates:
++        print(f"DUPLICATE YIELDS FOUND: {duplicates}")
++        return True
++    else:
++        print("No duplicate yields found")
++        return False
++
++if __name__ == '__main__':
++    has_duplicates = test_duplicate_yields()
++    sys.exit(1 if has_duplicates else 0)
+diff --git a/test_simple.py b/test_simple.py
+new file mode 100644
+index 0000000000..ab84e4d9e2
+--- /dev/null
++++ b/test_simple.py
+@@ -0,0 +1,80 @@
++#!/usr/bin/env python
++"""
++Simple test to reproduce the duplicate yielding issue.
++"""
++import os
++import sys
++import tempfile
++from io import StringIO
++
++# Add the Django path
++sys.path.insert(0, '/home/vagrant/django')
++
++# Import only what we need
++from django.contrib.staticfiles.storage import HashedFilesMixin
++from django.core.files.storage import FileSystemStorage
++
++class TestStorage(HashedFilesMixin, FileSystemStorage):
++    """Test storage that inherits from HashedFilesMixin."""
++    pass
++
++def test_duplicate_yields():
++    """Test that demonstrates the duplicate yielding issue."""
++    
++    # Create a temporary directory with some test files
++    temp_dir = tempfile.mkdtemp()
++    print(f"Using temp directory: {temp_dir}")
++    
++    # Create a simple CSS file
++    css_content = """
++    body {
++        background: url('images/bg.png');
++    }
++    """
++    
++    css_file = os.path.join(temp_dir, 'test.css')
++    with open(css_file, 'w') as f:
++        f.write(css_content)
++    
++    # Create a simple image file
++    img_file = os.path.join(temp_dir, 'images', 'bg.png')
++    os.makedirs(os.path.dirname(img_file), exist_ok=True)
++    with open(img_file, 'wb') as f:
++        f.write(b'fake image content')
++    
++    # Create storage instance
++    storage = TestStorage(location=temp_dir)
++    
++    # Mock the paths dictionary that collectstatic would pass
++    paths = {
++        'test.css': (storage, css_file),
++        'images/bg.png': (storage, img_file),
++    }
++    
++    print("\nProcessing files...")
++    
++    # Collect all yielded items
++    yielded_items = []
++    for item in storage.post_process(paths, dry_run=False):
++        yielded_items.append(item)
++        print(f"Yielded: {item}")
++    
++    # Check for duplicates
++    names = [item[0] for item in yielded_items if item[0] != 'All']
++    print(f"\nAll yielded names: {names}")
++    
++    duplicates = set([name for name in names if names.count(name) > 1])
++    if duplicates:
++        print(f"DUPLICATE YIELDS FOUND: {duplicates}")
++        for name in duplicates:
++            count = names.count(name)
++            print(f"  - '{name}' was yielded {count} times")
++        return True
++    else:
++        print("No duplicate yields found")
++        return False
++
++if __name__ == '__main__':
++    has_duplicates = test_duplicate_yields()
++    print(f"\nTest result: {'FAILED' if has_duplicates else 'PASSED'}")
++    sys.exit(1 if has_duplicates else 0)

@@ -1,0 +1,240 @@
+diff --git a/django/http/response.py b/django/http/response.py
+index e00bcacefb..62ccc5aebc 100644
+--- a/django/http/response.py
++++ b/django/http/response.py
+@@ -210,13 +210,13 @@ class HttpResponseBase:
+         value = signing.get_cookie_signer(salt=key + salt).sign(value)
+         return self.set_cookie(key, value, **kwargs)
+ 
+-    def delete_cookie(self, key, path='/', domain=None):
++    def delete_cookie(self, key, path="/", domain=None, samesite="Lax"):
+         # Most browsers ignore the Set-Cookie header if the cookie name starts
+-        # with __Host- or __Secure- and the cookie doesn't use the secure flag.
+-        secure = key.startswith(('__Secure-', '__Host-'))
++        # with __Host- or __Secure- and the cookie doesn"t use the secure flag.
++        secure = key.startswith(("__Secure-", "__Host-"))
+         self.set_cookie(
+             key, max_age=0, path=path, domain=domain, secure=secure,
+-            expires='Thu, 01 Jan 1970 00:00:00 GMT',
++            expires="Thu, 01 Jan 1970 00:00:00 GMT", samesite=samesite,
+         )
+ 
+     # Common methods used by subclasses
+diff --git a/edge_case_test.py b/edge_case_test.py
+new file mode 100644
+index 0000000000..184713046a
+--- /dev/null
++++ b/edge_case_test.py
+@@ -0,0 +1,59 @@
++#!/usr/bin/env python
++import sys
++import os
++
++# Add the current directory to the path
++sys.path.insert(0, '.')
++
++# Import Django settings first
++import django
++from django.conf import settings
++
++# Configure minimal Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Now import the response class
++from django.http.response import HttpResponse
++
++def test_edge_cases():
++    print("=== Testing edge cases ===")
++    
++    # Test 1: Default samesite value
++    resp = HttpResponse()
++    resp.set_cookie('test1', 'value1', samesite='Strict')
++    resp.delete_cookie('test1')  # Should use default samesite='Lax'
++    cookie_dict = dict(resp.cookies.get('test1'))
++    print("Test 1 - Default samesite:", cookie_dict.get('samesite', 'NOT_SET'))
++    
++    # Test 2: Explicit samesite='Strict'
++    resp = HttpResponse()
++    resp.set_cookie('test2', 'value2', samesite='Strict')
++    resp.delete_cookie('test2', samesite='Strict')
++    cookie_dict = dict(resp.cookies.get('test2'))
++    print("Test 2 - Explicit samesite='Strict':", cookie_dict.get('samesite', 'NOT_SET'))
++    
++    # Test 3: samesite='None'
++    resp = HttpResponse()
++    resp.set_cookie('test3', 'value3', samesite='None')
++    resp.delete_cookie('test3', samesite='None')
++    cookie_dict = dict(resp.cookies.get('test3'))
++    print("Test 3 - samesite='None':", cookie_dict.get('samesite', 'NOT_SET'))
++    
++    # Test 4: samesite=None
++    resp = HttpResponse()
++    resp.set_cookie('test4', 'value4', samesite=None)
++    resp.delete_cookie('test4', samesite=None)
++    cookie_dict = dict(resp.cookies.get('test4'))
++    print("Test 4 - samesite=None:", 'NOT_SET' if 'samesite' not in cookie_dict else cookie_dict['samesite'])
++    
++    print("=== Edge case tests completed ===")
++
++if __name__ == '__main__':
++    test_edge_cases()
+diff --git a/final_verification.py b/final_verification.py
+new file mode 100644
+index 0000000000..c5b924ecc0
+--- /dev/null
++++ b/final_verification.py
+@@ -0,0 +1,50 @@
++#!/usr/bin/env python
++import sys
++import os
++
++# Add the current directory to the path
++sys.path.insert(0, '.')
++
++# Import Django settings first
++import django
++from django.conf import settings
++
++# Configure minimal Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Now import the response class and test basic functionality
++from django.http.response import HttpResponse
++
++def final_test():
++    print("=== Final verification test ===")
++    
++    # Test that the method signature is correct
++    resp = HttpResponse()
++    
++    # Test delete_cookie with no samesite specified (should use default)
++    resp.delete_cookie('test1')
++    print("SUCCESS: delete_cookie() with default samesite works")
++    
++    # Test delete_cookie with explicit samesite
++    resp.delete_cookie('test2', samesite='Strict')
++    print("SUCCESS: delete_cookie() with explicit samesite works")
++    
++    # Test delete_cookie with samesite=None
++    resp.delete_cookie('test3', samesite=None)
++    print("SUCCESS: delete_cookie() with samesite=None works")
++    
++    # Test delete_cookie with other parameters
++    resp.delete_cookie('test4', path='/app', domain='example.com', samesite='Lax')
++    print("SUCCESS: delete_cookie() with all parameters works")
++    
++    print("=== All tests passed! ===")
++
++if __name__ == '__main__':
++    final_test()
+diff --git a/simple_test.py b/simple_test.py
+new file mode 100644
+index 0000000000..eb81ca21f9
+--- /dev/null
++++ b/simple_test.py
+@@ -0,0 +1,50 @@
++#!/usr/bin/env python
++import sys
++import os
++
++# Add the current directory to the path
++sys.path.insert(0, '.')
++
++# Import Django settings first
++import django
++from django.conf import settings
++
++# Configure minimal Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Now import the response class
++from django.http.response import HttpResponse
++
++# Test the fix
++def test_delete_cookie_samesite():
++    # Create a response object
++    resp = HttpResponse()
++    
++    # Set a cookie with samesite attribute
++    resp.set_cookie('test_cookie', 'test_value', samesite='Lax')
++    print("Cookie after set_cookie:", resp.cookies.get('test_cookie'))
++    
++    # Delete the cookie - this should preserve the samesite attribute
++    resp.delete_cookie('test_cookie')
++    print("Cookie after delete_cookie:", resp.cookies.get('test_cookie'))
++    
++    # Check if the samesite attribute is preserved
++    cookie_dict = dict(resp.cookies.get('test_cookie'))
++    if 'samesite' in cookie_dict:
++        print("SUCCESS: samesite attribute preserved in delete_cookie")
++        print("samesite value:", cookie_dict['samesite'])
++        return True
++    else:
++        print("FAILURE: samesite attribute not preserved in delete_cookie")
++        return False
++
++if __name__ == '__main__':
++    success = test_delete_cookie_samesite()
++    sys.exit(0 if success else 1)
+diff --git a/test_cookie_fix.py b/test_cookie_fix.py
+new file mode 100644
+index 0000000000..f1a11d0c40
+--- /dev/null
++++ b/test_cookie_fix.py
+@@ -0,0 +1,35 @@
++#!/usr/bin/env python
++import sys
++import os
++
++# Add the django directory to the path so we can import it
++sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'django'))
++
++from django.http import response
++
++# Test the fix
++def test_delete_cookie_samesite():
++    # Create a response object
++    resp = response.HttpResponse()
++    
++    # Set a cookie with samesite attribute
++    resp.set_cookie('test_cookie', 'test_value', samesite='Lax')
++    print("Cookie after set_cookie:", resp.cookies.get('test_cookie'))
++    
++    # Delete the cookie - this should preserve the samesite attribute
++    resp.delete_cookie('test_cookie')
++    print("Cookie after delete_cookie:", resp.cookies.get('test_cookie'))
++    
++    # Check if the samesite attribute is preserved
++    cookie_dict = dict(resp.cookies.get('test_cookie'))
++    if 'samesite' in cookie_dict:
++        print("SUCCESS: samesite attribute preserved in delete_cookie")
++        print("samesite value:", cookie_dict['samesite'])
++        return True
++    else:
++        print("FAILURE: samesite attribute not preserved in delete_cookie")
++        return False
++
++if __name__ == '__main__':
++    success = test_delete_cookie_samesite()
++    sys.exit(0 if success else 1)

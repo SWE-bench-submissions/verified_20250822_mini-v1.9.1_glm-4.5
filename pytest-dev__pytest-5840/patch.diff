@@ -1,0 +1,93 @@
+diff --git a/src/_pytest/pathlib.py b/src/_pytest/pathlib.py
+index 0403b6947..206f68b93 100644
+--- a/src/_pytest/pathlib.py
++++ b/src/_pytest/pathlib.py
+@@ -338,9 +338,8 @@ def parts(s):
+ 
+ 
+ def unique_path(path):
+-    """Returns a unique path in case-insensitive (but case-preserving) file
+-    systems such as Windows.
++    """Returns a unique path that resolves symlinks while preserving the original case of the path.
+ 
+     This is needed only for ``py.path.local``; ``pathlib.Path`` handles this
+     natively with ``resolve()``."""
+-    return type(path)(normcase(str(path.realpath())))
++    return type(path)(str(path.realpath()))
+diff --git a/test_conftest_issue.py b/test_conftest_issue.py
+new file mode 100644
+index 000000000..2e88e2568
+--- /dev/null
++++ b/test_conftest_issue.py
+@@ -0,0 +1,27 @@
++#!/usr/bin/env python3
++"""
++Script to reproduce the conftest import issue on Windows.
++This simulates the problem where unique_path converts paths to lowercase.
++"""
++
++import os
++import sys
++from pathlib import Path
++
++# Simulate the unique_path function that causes the issue
++def unique_path(path):
++    """Current implementation that causes the issue"""
++    from os.path import normcase
++    return normcase(str(path))
++
++# Test the issue
++if __name__ == "__main__":
++    # Simulate a Windows-style path with mixed case
++    test_path = Path("C:\\Azure\\KMS\\ComponentTest\\Python\\PIsys\\conftest.py")
++    
++    print("Original path:", test_path)
++    print("After unique_path:", unique_path(test_path))
++    
++    # Show the problem - the path gets lowercased
++    if sys.platform == "win32":
++        print("On Windows, this would cause import issues due to case sensitivity")
+diff --git a/test_fix_verification.py b/test_fix_verification.py
+new file mode 100644
+index 000000000..b3e425548
+--- /dev/null
++++ b/test_fix_verification.py
+@@ -0,0 +1,38 @@
++#!/usr/bin/env python3
++"""
++Test script to verify the conftest import fix.
++"""
++
++import sys
++import tempfile
++
++# Import py.path.local which is what unique_path expects
++import py
++
++# Import our fixed unique_path function
++sys.path.insert(0, 'src')
++from _pytest.pathlib import unique_path
++
++def test_unique_path_preserves_case():
++    """Test that unique_path preserves the original case of the path."""
++    # Create a path with mixed case (simulating Windows paths)
++    test_path = py.path.local("/Test/Path/With/Case/conftest.py")
++    
++    # Apply unique_path
++    result_path = unique_path(test_path)
++    
++    # Check that the case is preserved
++    print(f"Original: {test_path}")
++    print(f"Result:   {result_path}")
++    
++    # The result should preserve the original case
++    result_str = str(result_path)
++    assert "Test" in result_str, "Case should be preserved"
++    assert "Path" in result_str, "Case should be preserved" 
++    assert "With" in result_str, "Case should be preserved"
++    assert "Case" in result_str, "Case should be preserved"
++    
++    print("✓ Test passed: unique_path preserves case correctly")
++
++if __name__ == "__main__":
++    test_unique_path_preserves_case()

@@ -1,0 +1,178 @@
+diff --git a/fix_posify.py b/fix_posify.py
+new file mode 100644
+index 0000000000..4cc1fbdee7
+--- /dev/null
++++ b/fix_posify.py
+@@ -0,0 +1,50 @@
++# This script shows how the fix should work
++from sympy import Symbol, Dummy
++
++def posify_fixed(eq):
++    """Fixed version of posify that preserves assumptions"""
++    from sympy.core.symbol import Dummy
++    from sympy.core.sympify import sympify
++    from sympy.utilities.iterables import iterable
++    
++    eq = sympify(eq)
++    if iterable(eq):
++        f = type(eq)
++        eq = list(eq)
++        syms = set()
++        for e in eq:
++            syms = syms.union(e.atoms(Symbol))
++        reps = {}
++        for s in syms:
++            reps.update(dict((v, k) for k, v in posify_fixed(s)[1].items()))
++        for i, e in enumerate(eq):
++            eq[i] = e.subs(reps)
++        return f(eq), {r: s for s, r in reps.items()}
++
++    # Fixed part: preserve all assumptions and add positive=True
++    reps = {}
++    for s in eq.free_symbols:
++        if s.is_positive is None:
++            # Get all existing assumptions
++            assumptions = s.assumptions0
++            # Add positive=True, but don't override if it's already set
++            assumptions['positive'] = True
++            # Create new Dummy with all preserved assumptions
++            reps[s] = Dummy(s.name, **assumptions)
++    
++    eq = eq.subs(reps)
++    return eq, {r: s for s, r in reps.items()}
++
++# Test the fix
++x = Symbol('x', finite=True)
++print("Original symbol assumptions:")
++print(x._assumptions)
++print("Original is_finite:", x.is_finite)
++
++# Apply fixed posify
++xp, _ = posify_fixed(x)
++
++print("\nAfter fixed posify:")
++print("New symbol assumptions:")
++print(xp._assumptions)
++print("New is_finite:", xp.is_finite)
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..ea498dd421
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,17 @@
++from sympy import Symbol, posify
++
++# Create a symbol with finite=True
++x = Symbol('x', finite=True)
++
++print("Original symbol assumptions:")
++print(x._assumptions)
++print("Original is_finite:", x.is_finite)
++
++# Apply posify
++xp, _ = posify(x)
++
++print("\nAfter posify:")
++print("New symbol assumptions:")
++print(xp._assumptions)
++print("New is_finite:", xp.is_finite)
++print("xp.is_finite is None:", xp.is_finite is None)
+diff --git a/sympy/simplify/simplify.py b/sympy/simplify/simplify.py
+index c6b511f206..b63a46e422 100644
+--- a/sympy/simplify/simplify.py
++++ b/sympy/simplify/simplify.py
+@@ -250,9 +250,15 @@ def posify(eq):
+         for i, e in enumerate(eq):
+             eq[i] = e.subs(reps)
+         return f(eq), {r: s for s, r in reps.items()}
+-
+-    reps = {s: Dummy(s.name, positive=True)
+-                 for s in eq.free_symbols if s.is_positive is None}
++    reps = {}
++    for s in eq.free_symbols:
++        if s.is_positive is None:
++            # Get all existing assumptions
++            assumptions = s.assumptions0
++            # Add positive=True, but don't override if it's already set
++            assumptions['positive'] = True
++            # Create new Dummy with all preserved assumptions
++            reps[s] = Dummy(s.name, **assumptions)
+     eq = eq.subs(reps)
+     return eq, {r: s for s, r in reps.items()}
+ 
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..55314bbe3c
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,41 @@
++from sympy import Symbol, posify
++
++# Test 1: Symbol with finite=True (original issue)
++print("=== Test 1: finite=True ===")
++x = Symbol('x', finite=True)
++xp, _ = posify(x)
++print(f"Original is_finite: {x.is_finite}")
++print(f"After posify is_finite: {xp.is_finite}")
++print(f"Preserved correctly: {x.is_finite == xp.is_finite}")
++
++# Test 2: Symbol with integer=True
++print("\n=== Test 2: integer=True ===")
++y = Symbol('y', integer=True)
++yp, _ = posify(y)
++print(f"Original is_integer: {y.is_integer}")
++print(f"After posify is_integer: {yp.is_integer}")
++print(f"Preserved correctly: {y.is_integer == yp.is_integer}")
++
++# Test 3: Symbol with rational=True
++print("\n=== Test 3: rational=True ===")
++z = Symbol('z', rational=True)
++zp, _ = posify(z)
++print(f"Original is_rational: {z.is_rational}")
++print(f"After posify is_rational: {zp.is_rational}")
++print(f"Preserved correctly: {z.is_rational == zp.is_rational}")
++
++# Test 4: Symbol with multiple assumptions
++print("\n=== Test 4: Multiple assumptions ===")
++w = Symbol('w', finite=True, integer=True, prime=True)
++wp, _ = posify(w)
++print(f"Original is_finite: {w.is_finite}, is_integer: {w.is_integer}, is_prime: {w.is_prime}")
++print(f"After posify is_finite: {wp.is_finite}, is_integer: {wp.is_integer}, is_prime: {wp.is_prime}")
++print(f"All preserved: {w.is_finite == wp.is_finite and w.is_integer == wp.is_integer and w.is_prime == wp.is_prime}")
++
++# Test 5: Symbol that already has positive=True (should not be affected)
++print("\n=== Test 5: Already positive ===")
++p = Symbol('p', positive=True, finite=True)
++pp, _ = posify(p)
++print(f"Original is_positive: {p.is_positive}, is_finite: {p.is_finite}")
++print(f"After posify is_positive: {pp.is_positive}, is_finite: {pp.is_finite}")
++print(f"Preserved correctly: {p.is_positive == pp.is_positive and p.is_finite == pp.is_finite}")
+diff --git a/test_expression.py b/test_expression.py
+new file mode 100644
+index 0000000000..ae181c369e
+--- /dev/null
++++ b/test_expression.py
+@@ -0,0 +1,23 @@
++from sympy import Symbol, posify, log
++
++# Test posify with expressions (from the original docstring examples)
++print("=== Test with expressions ===")
++
++# Test 1: Simple expression
++x = Symbol('x', finite=True)
++eq = 1/x
++p, rep = posify(eq)
++print(f"Original expression: {eq}")
++print(f"After posify: {p}")
++print(f"Can substitute back: {log(p).expand().subs(rep)}")
++
++# Test 2: Multiple symbols
++x = Symbol('x', finite=True)
++y = Symbol('y', integer=True)
++eq = x + y
++p, rep = posify(eq)
++print(f"\nOriginal expression: {eq}")
++print(f"After posify: {p}")
++print(f"New symbols preserve assumptions:")
++for new_sym, old_sym in rep.items():
++    print(f"  {old_sym.name}: is_finite={old_sym.is_finite} -> {new_sym.is_finite}, is_integer={old_sym.is_integer} -> {new_sym.is_integer}")

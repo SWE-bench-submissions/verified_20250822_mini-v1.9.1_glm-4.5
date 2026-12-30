@@ -1,0 +1,257 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..d6e5e7f929
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,90 @@
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++            '__main__',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Define the models as described in the PR
++class CustomModel(models.Model):
++    name = models.CharField(max_length=16)
++    description = models.TextField(blank=True)
++    
++    class Meta:
++        app_label = '__main__'
++
++class ProxyCustomModel(CustomModel):
++    class Meta:
++        proxy = True
++        app_label = '__main__'
++
++class AnotherModel(models.Model):
++    custom = models.ForeignKey(
++        ProxyCustomModel,
++        on_delete=models.SET_NULL,
++        null=True,
++        blank=True,
++    )
++    title = models.CharField(max_length=32)
++    
++    class Meta:
++        app_label = '__main__'
++
++class ThirdModel(models.Model):
++    another = models.ForeignKey(AnotherModel, on_delete=models.CASCADE)
++    value = models.IntegerField()
++    
++    class Meta:
++        app_label = '__main__'
++
++# Create tables
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(CustomModel)
++    schema_editor.create_model(AnotherModel)
++    schema_editor.create_model(ThirdModel)
++
++# Test cases
++test_cases = [
++    # Original issue case
++    lambda: list(AnotherModel.objects.select_related("custom").only("custom__name").all()),
++    # Multiple fields
++    lambda: list(AnotherModel.objects.select_related("custom").only("custom__name", "custom__description").all()),
++    # With local fields
++    lambda: list(AnotherModel.objects.select_related("custom").only("title", "custom__name").all()),
++    # Nested relationships
++    lambda: list(ThirdModel.objects.select_related("another__custom").only("another__custom__name").all()),
++    # Without only() - should work
++    lambda: list(AnotherModel.objects.select_related("custom").all()),
++    # With only() but no select_related() - should work
++    lambda: list(AnotherModel.objects.only("title").all()),
++]
++
++print("Running comprehensive tests...")
++for i, test_case in enumerate(test_cases, 1):
++    try:
++        test_case()
++        print(f"Test {i}: SUCCESS")
++    except Exception as e:
++        print(f"Test {i}: FAILED - {type(e).__name__}: {e}")
++
++print("All tests completed!")
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 33cc636b22..5036335bec 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -748,7 +748,7 @@ class Query(BaseExpression):
+                     cur_model = source.related_model
+                 else:
+                     cur_model = source.remote_field.model
+-                opts = cur_model._meta
++                opts = cur_model._meta.concrete_model._meta
+                 # Even if we're "just passing through" this model, we must add
+                 # both the current model's pk and the related reference field
+                 # (if it's not a reverse relation) to the things we select.
+diff --git a/run_existing_test.py b/run_existing_test.py
+new file mode 100644
+index 0000000000..c5a269ba51
+--- /dev/null
++++ b/run_existing_test.py
+@@ -0,0 +1,73 @@
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++from django.test import TestCase
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++            '__main__',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Import the models from the existing test
++class Secondary(models.Model):
++    first = models.CharField(max_length=50)
++    second = models.CharField(max_length=50)
++    
++    class Meta:
++        app_label = '__main__'
++
++class Child(models.Model):
++    name = models.CharField(max_length=50)
++    value = models.CharField(max_length=50)
++    related = models.ForeignKey(Secondary, models.SET_NULL, null=True)
++    
++    class Meta:
++        app_label = '__main__'
++
++class ChildProxy(Child):
++    class Meta:
++        proxy = True
++        app_label = '__main__'
++
++# Create tables
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(Secondary)
++    schema_editor.create_model(Child)
++
++# Run the test
++print("Running existing test case for proxy models with select_related and only...")
++try:
++    related = Secondary.objects.create(first="x1", second="x2")
++    ChildProxy.objects.create(name="p1", value="xx", related=related)
++    
++    # This is the actual test from the Django test suite
++    children = ChildProxy.objects.select_related().only("id", "name")
++    children = list(children)
++    
++    # Verify the results
++    assert len(children) == 1
++    assert children[0].name == "p1"
++    assert children[0].value == "xx"  # This should be loaded from the database
++    assert children[0].related.first == "x1"  # This should be loaded via select_related
++    
++    print("SUCCESS: Existing test case passed!")
++except Exception as e:
++    print(f"FAILED: {type(e).__name__}: {e}")
+diff --git a/test_proxy_issue.py b/test_proxy_issue.py
+new file mode 100644
+index 0000000000..ef4b78068d
+--- /dev/null
++++ b/test_proxy_issue.py
+@@ -0,0 +1,63 @@
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++            '__main__',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Define the models as described in the PR
++class CustomModel(models.Model):
++    name = models.CharField(max_length=16)
++    
++    class Meta:
++        app_label = '__main__'
++
++class ProxyCustomModel(CustomModel):
++    class Meta:
++        proxy = True
++        app_label = '__main__'
++
++class AnotherModel(models.Model):
++    custom = models.ForeignKey(
++        ProxyCustomModel,
++        on_delete=models.SET_NULL,
++        null=True,
++        blank=True,
++    )
++    
++    class Meta:
++        app_label = '__main__'
++
++# Create tables
++from django.db import connection
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(CustomModel)
++    schema_editor.create_model(AnotherModel)
++
++# Test the issue
++print("Testing the proxy model issue...")
++try:
++    # This should cause the error described in the PR
++    objs = list(AnotherModel.objects.select_related("custom").only("custom__name").all())
++    print("SUCCESS: No error occurred")
++except Exception as e:
++    print(f"ERROR: {type(e).__name__}: {e}")

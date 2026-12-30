@@ -1,0 +1,83 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..2e8acaa146
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,11 @@
++from sympy.utilities.lambdify import implemented_function
++from sympy import Symbol
++
++x = Symbol('x')
++f = implemented_function('f', lambda x: x ** 2)
++g = implemented_function('g', lambda x: 2 * x)
++
++print("f(2).evalf():", f(2).evalf())
++print("g(2).evalf():", g(2).evalf())
++print("f(g(2)).evalf():", f(g(2)).evalf())
++print("Expected f(g(2)).evalf() to be 4.00000000000000")
+diff --git a/sympy/core/function.py b/sympy/core/function.py
+index 1b8005e1d2..d4de42c2d0 100644
+--- a/sympy/core/function.py
++++ b/sympy/core/function.py
+@@ -507,7 +507,11 @@ def _eval_evalf(self, prec):
+             func = getattr(mpmath, fname)
+         except (AttributeError, KeyError):
+             try:
+-                return Float(self._imp_(*self.args), prec)
++                result = self._imp_(*self.args)
++                if hasattr(result, "evalf"):
++                    return result.evalf(prec)
++                else:
++                    return Float(result, prec)
+             except (AttributeError, TypeError, ValueError):
+                 return
+ 
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..3af3131c9a
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,21 @@
++from sympy.utilities.lambdify import implemented_function
++from sympy import Symbol
++
++x = Symbol('x')
++f = implemented_function('f', lambda x: x ** 2)
++g = implemented_function('g', lambda x: 2 * x)
++h = implemented_function('h', lambda x: x + 1)
++
++print("Basic tests:")
++print("f(2).evalf():", f(2).evalf())
++print("g(2).evalf():", g(2).evalf())
++print("f(g(2)).evalf():", f(g(2)).evalf(), "(should be 16.0)")
++print("g(f(2)).evalf():", g(f(2)).evalf(), "(should be 8.0)")
++
++print("\nNested composition tests:")
++print("f(g(h(2))).evalf():", f(g(h(2))).evalf(), "(should be 36.0)")
++print("h(g(f(2))).evalf():", h(g(f(2))).evalf(), "(should be 9.0)")
++
++print("\nEdge case with non-numeric result:")
++k = implemented_function('k', lambda x: x if x > 0 else -x)
++print("k(-3).evalf():", k(-3).evalf(), "(should be 3.0)")
+diff --git a/test_regular_functions.py b/test_regular_functions.py
+new file mode 100644
+index 0000000000..1d02cd237d
+--- /dev/null
++++ b/test_regular_functions.py
+@@ -0,0 +1,16 @@
++from sympy import sin, cos, exp, log, Symbol
++from sympy.utilities.lambdify import implemented_function
++
++x = Symbol('x')
++
++# Test regular sympy functions still work
++print("Regular sympy functions:")
++print("sin(1).evalf():", sin(1).evalf())
++print("cos(1).evalf():", cos(1).evalf())
++print("exp(1).evalf():", exp(1).evalf())
++
++# Test mixed regular and implemented functions
++f = implemented_function('f', lambda x: x ** 2)
++print("Mixed functions:")
++print("sin(f(2)).evalf():", sin(f(2)).evalf())
++print("f(sin(1)).evalf():", f(sin(1)).evalf())

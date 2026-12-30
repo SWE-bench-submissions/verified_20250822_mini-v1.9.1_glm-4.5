@@ -1,0 +1,811 @@
+diff --git a/django/contrib/auth/__init__.py b/django/contrib/auth/__init__.py
+index 155330c596..c7824c8ff8 100644
+--- a/django/contrib/auth/__init__.py
++++ b/django/contrib/auth/__init__.py
+@@ -5,7 +5,7 @@ from django.apps import apps as django_apps
+ from django.conf import settings
+ from django.core.exceptions import ImproperlyConfigured, PermissionDenied
+ from django.middleware.csrf import rotate_token
+-from django.utils.crypto import constant_time_compare
++from django.utils.crypto import constant_time_compare, salted_hmac
+ from django.utils.module_loading import import_string
+ from django.views.decorators.debug import sensitive_variables
+ 
+@@ -199,9 +199,22 @@ def get_user(request):
+             # Verify the session
+             if hasattr(user, "get_session_auth_hash"):
+                 session_hash = request.session.get(HASH_SESSION_KEY)
+-                session_hash_verified = session_hash and constant_time_compare(
+-                    session_hash, user.get_session_auth_hash()
+-                )
++                session_hash_verified = False
++                
++                # Try current secret key first, then fallbacks
++                for secret in [settings.SECRET_KEY] + settings.SECRET_KEY_FALLBACKS:
++                    # Generate session auth hash with this secret
++                    key_salt = "django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash"
++                    test_hash = salted_hmac(
++                        key_salt,
++                        user.password,
++                        secret=secret,
++                        algorithm="sha256",
++                    ).hexdigest()
++                    
++                    if session_hash and constant_time_compare(session_hash, test_hash):
++                        session_hash_verified = True
++                        break
+                 if not session_hash_verified:
+                     request.session.flush()
+                     user = None
+diff --git a/final_verification.py b/final_verification.py
+new file mode 100644
+index 0000000000..69026f4f62
+--- /dev/null
++++ b/final_verification.py
+@@ -0,0 +1,125 @@
++#!/usr/bin/env python3
++"""
++Final verification that the SECRET_KEY_FALLBACKS fix works correctly.
++"""
++import os
++import sys
++
++# Configure Django settings first
++import django
++from django.conf import settings
++
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        SECRET_KEY='original-secret-key',
++        SECRET_KEY_FALLBACKS=[],
++        INSTALLED_APPS=[
++            'django.contrib.auth',
++            'django.contrib.contenttypes',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.test import RequestFactory
++
++class MockUser:
++    """Mock user class for testing"""
++    def __init__(self, username, password):
++        self.username = username
++        self.password = password
++        self.pk = 1
++        self.is_authenticated = True
++    
++    def get_username(self):
++        return self.username
++    
++    def get_session_auth_hash(self):
++        """
++        Return an HMAC of the password field.
++        """
++        key_salt = "django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash"
++        from django.utils.crypto import salted_hmac
++        return salted_hmac(
++            key_salt,
++            self.password,
++            algorithm="sha256",
++        ).hexdigest()
++
++class MockBackend:
++    """Mock authentication backend"""
++    def get_user(self, user_id):
++        if user_id == 1:
++            return mock_user
++        return None
++
++class MockSession(dict):
++    """Mock session that supports flush"""
++    def flush(self):
++        self.clear()
++
++def test_final_verification():
++    """Final test that demonstrates the fix works"""
++    global mock_user
++    mock_user = MockUser('testuser', 'testpass')
++    
++    factory = RequestFactory()
++    request = factory.get('/')
++    request.session = MockSession()
++    
++    # Set session data with original key
++    request.session['_auth_user_id'] = str(mock_user.pk)
++    request.session['_auth_user_backend'] = 'django.contrib.auth.backends.ModelBackend'
++    
++    # Generate session auth hash with original key
++    original_hash = mock_user.get_session_auth_hash()
++    request.session['_auth_user_hash'] = original_hash
++    
++    print("=== Final Verification Test ===")
++    print(f"Original session hash: {original_hash}")
++    
++    # Now simulate rotating the secret key
++    original_secret = settings.SECRET_KEY
++    settings.SECRET_KEY = 'new-secret-key'
++    settings.SECRET_KEY_FALLBACKS = [original_secret]
++    
++    print(f"New SECRET_KEY: {settings.SECRET_KEY}")
++    print(f"SECRET_KEY_FALLBACKS: {settings.SECRET_KEY_FALLBACKS}")
++    
++    # Generate new hash with new key
++    new_hash = mock_user.get_session_auth_hash()
++    print(f"New session hash: {new_hash}")
++    print(f"Hashes match: {original_hash == new_hash}")
++    
++    # Monkey patch the backend loading
++    from django.contrib.auth import load_backend
++    original_load_backend = load_backend
++    
++    def mock_load_backend(path):
++        if path == 'django.contrib.auth.backends.ModelBackend':
++            return MockBackend()
++        return original_load_backend(path)
++    
++    import django.contrib.auth
++    django.contrib.auth.load_backend = mock_load_backend
++    
++    # Try to get the user from the session
++    from django.contrib.auth import get_user
++    retrieved_user = get_user(request)
++    
++    print(f"Retrieved user: {retrieved_user}")
++    print(f"Is authenticated: {getattr(retrieved_user, 'is_authenticated', False)}")
++    
++    if hasattr(retrieved_user, 'is_authenticated') and retrieved_user.is_authenticated:
++        print("✅ SUCCESS: User session remains valid after secret key rotation!")
++        print("✅ The SECRET_KEY_FALLBACKS fix is working correctly!")
++        return True
++    else:
++        print("❌ FAILURE: User session was invalidated after secret key rotation!")
++        return False
++
++if __name__ == '__main__':
++    success = test_final_verification()
++    sys.exit(0 if success else 1)
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 0000000000..69f17708e5
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,204 @@
++#!/usr/bin/env python3
++"""
++Test edge cases for the SECRET_KEY_FALLBACKS fix.
++"""
++import os
++import sys
++
++# Configure Django settings first
++import django
++from django.conf import settings
++
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        SECRET_KEY='original-secret-key',
++        SECRET_KEY_FALLBACKS=[],
++        INSTALLED_APPS=[
++            'django.contrib.auth',
++            'django.contrib.contenttypes',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++from django.test import RequestFactory
++
++class MockUser:
++    """Mock user class for testing"""
++    def __init__(self, username, password):
++        self.username = username
++        self.password = password
++        self.pk = 1
++        self.is_authenticated = True
++    
++    def get_username(self):
++        return self.username
++    
++    def get_session_auth_hash(self):
++        """
++        Return an HMAC of the password field.
++        """
++        key_salt = "django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash"
++        from django.utils.crypto import salted_hmac
++        return salted_hmac(
++            key_salt,
++            self.password,
++            algorithm="sha256",
++        ).hexdigest()
++
++class MockBackend:
++    """Mock authentication backend"""
++    def get_user(self, user_id):
++        if user_id == 1:
++            return mock_user
++        return None
++
++def test_no_fallbacks():
++    """Test behavior when there are no fallback keys"""
++    global mock_user
++    mock_user = MockUser('testuser', 'testpass')
++    
++    factory = RequestFactory()
++    request = factory.get('/')
++    request.session = {}
++    
++    # Set session data
++    request.session['_auth_user_id'] = str(mock_user.pk)
++    request.session['_auth_user_backend'] = 'django.contrib.auth.backends.ModelBackend'
++    
++    # Generate hash with current key
++    current_hash = mock_user.get_session_auth_hash()
++    request.session['_auth_user_hash'] = current_hash
++    
++    print("=== Test: No fallback keys ===")
++    print(f"Current SECRET_KEY: {settings.SECRET_KEY}")
++    print(f"SECRET_KEY_FALLBACKS: {settings.SECRET_KEY_FALLBACKS}")
++    
++    # Monkey patch the backend loading
++    from django.contrib.auth import load_backend
++    original_load_backend = load_backend
++    
++    def mock_load_backend(path):
++        if path == 'django.contrib.auth.backends.ModelBackend':
++            return MockBackend()
++        return original_load_backend(path)
++    
++    import django.contrib.auth
++    django.contrib.auth.load_backend = mock_load_backend
++    
++    # Try to get the user
++    from django.contrib.auth import get_user
++    retrieved_user = get_user(request)
++    
++    print(f"Retrieved user authenticated: {getattr(retrieved_user, 'is_authenticated', False)}")
++    success = hasattr(retrieved_user, 'is_authenticated') and retrieved_user.is_authenticated
++    print(f"Result: {'PASS' if success else 'FAIL'}")
++    return success
++
++def test_multiple_fallbacks():
++    """Test behavior with multiple fallback keys"""
++    global mock_user
++    mock_user = MockUser('testuser', 'testpass')
++    
++    factory = RequestFactory()
++    request = factory.get('/')
++    request.session = {}
++    
++    # Set session data
++    request.session['_auth_user_id'] = str(mock_user.pk)
++    request.session['_auth_user_backend'] = 'django.contrib.auth.backends.ModelBackend'
++    
++    # Generate hash with oldest key
++    oldest_key = 'oldest-secret-key'
++    settings.SECRET_KEY = 'newest-secret-key'
++    settings.SECRET_KEY_FALLBACKS = ['middle-secret-key', oldest_key]
++    
++    # Temporarily set the oldest key to generate the hash
++    original_key = settings.SECRET_KEY
++    settings.SECRET_KEY = oldest_key
++    oldest_hash = mock_user.get_session_auth_hash()
++    request.session['_auth_user_hash'] = oldest_hash
++    
++    # Restore the newest key
++    settings.SECRET_KEY = original_key
++    
++    print("\n=== Test: Multiple fallback keys ===")
++    print(f"Current SECRET_KEY: {settings.SECRET_KEY}")
++    print(f"SECRET_KEY_FALLBACKS: {settings.SECRET_KEY_FALLBACKS}")
++    print(f"Session hash generated with: {oldest_key}")
++    
++    # Monkey patch the backend loading
++    from django.contrib.auth import load_backend
++    original_load_backend = load_backend
++    
++    def mock_load_backend(path):
++        if path == 'django.contrib.auth.backends.ModelBackend':
++            return MockBackend()
++        return original_load_backend(path)
++    
++    import django.contrib.auth
++    django.contrib.auth.load_backend = mock_load_backend
++    
++    # Try to get the user
++    from django.contrib.auth import get_user
++    retrieved_user = get_user(request)
++    
++    print(f"Retrieved user authenticated: {getattr(retrieved_user, 'is_authenticated', False)}")
++    success = hasattr(retrieved_user, 'is_authenticated') and retrieved_user.is_authenticated
++    print(f"Result: {'PASS' if success else 'FAIL'}")
++    return success
++
++def test_invalid_session():
++    """Test behavior with invalid session hash"""
++    global mock_user
++    mock_user = MockUser('testuser', 'testpass')
++    
++    factory = RequestFactory()
++    request = factory.get('/')
++    request.session = {}
++    
++    # Set session data with invalid hash
++    request.session['_auth_user_id'] = str(mock_user.pk)
++    request.session['_auth_user_backend'] = 'django.contrib.auth.backends.ModelBackend'
++    request.session['_auth_user_hash'] = 'invalid-hash-value'
++    
++    print("\n=== Test: Invalid session hash ===")
++    print(f"Current SECRET_KEY: {settings.SECRET_KEY}")
++    print(f"SECRET_KEY_FALLBACKS: {settings.SECRET_KEY_FALLBACKS}")
++    print(f"Session hash: invalid-hash-value")
++    
++    # Monkey patch the backend loading
++    from django.contrib.auth import load_backend
++    original_load_backend = load_backend
++    
++    def mock_load_backend(path):
++        if path == 'django.contrib.auth.backends.ModelBackend':
++            return MockBackend()
++        return original_load_backend(path)
++    
++    import django.contrib.auth
++    django.contrib.auth.load_backend = mock_load_backend
++    
++    # Try to get the user
++    from django.contrib.auth import get_user
++    retrieved_user = get_user(request)
++    
++    print(f"Retrieved user anonymous: {getattr(retrieved_user, 'is_anonymous', False)}")
++    success = hasattr(retrieved_user, 'is_anonymous') and retrieved_user.is_anonymous
++    print(f"Result: {'PASS' if success else 'FAIL'}")
++    return success
++
++if __name__ == '__main__':
++    results = []
++    results.append(test_no_fallbacks())
++    results.append(test_multiple_fallbacks())
++    results.append(test_invalid_session())
++    
++    print(f"\n=== Summary ===")
++    print(f"Tests passed: {sum(results)}/{len(results)}")
++    if all(results):
++        print("All edge case tests PASSED!")
++    else:
++        print("Some edge case tests FAILED!")
+diff --git a/test_session_fallback.py b/test_session_fallback.py
+new file mode 100644
+index 0000000000..55b21ff005
+--- /dev/null
++++ b/test_session_fallback.py
+@@ -0,0 +1,108 @@
++#!/usr/bin/env python3
++"""
++Script to reproduce the SECRET_KEY_FALLBACKS issue with sessions.
++"""
++import os
++import sys
++
++# Configure Django settings first
++import django
++from django.conf import settings
++
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        SECRET_KEY='original-secret-key',
++        SECRET_KEY_FALLBACKS=[],
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.auth',
++            'django.contrib.contenttypes',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Now we can import Django models
++from django.contrib.auth import get_user_model
++from django.contrib.auth.models import AnonymousUser
++from django.test import TestCase, RequestFactory
++from django.core.management import execute_from_command_line
++from django.db import connection
++
++def setup_database():
++    """Create database tables needed for the test."""
++    # Create tables
++    with connection.schema_editor() as schema_editor:
++        schema_editor.create_model(get_user_model())
++    
++    # Load initial data for auth
++    from django.contrib.auth.management import create_permissions
++    from django.contrib.contenttypes.management import create_contenttypes
++    from django.apps import apps
++    
++    create_contenttypes(apps, verbosity=0)
++    create_permissions(apps, verbosity=0)
++
++def test_session_fallback_issue():
++    """
++    Test that demonstrates the SECRET_KEY_FALLBACKS issue with sessions.
++    """
++    setup_database()
++    
++    User = get_user_model()
++    factory = RequestFactory()
++    
++    # Create a user
++    user = User.objects.create_user('testuser', password='testpass')
++    
++    # Simulate login with original secret key
++    request = factory.get('/')
++    request.session = {}
++    
++    # Set session data as if the user was logged in with the original key
++    request.session['_auth_user_id'] = str(user.pk)
++    request.session['_auth_user_backend'] = 'django.contrib.auth.backends.ModelBackend'
++    
++    # Generate session auth hash with original key
++    original_hash = user.get_session_auth_hash()
++    request.session['_auth_user_hash'] = original_hash
++    
++    print(f"Original session hash: {original_hash}")
++    
++    # Now simulate rotating the secret key
++    original_secret = settings.SECRET_KEY
++    settings.SECRET_KEY = 'new-secret-key'
++    settings.SECRET_KEY_FALLBACKS = [original_secret]
++    
++    print(f"New SECRET_KEY: {settings.SECRET_KEY}")
++    print(f"SECRET_KEY_FALLBACKS: {settings.SECRET_KEY_FALLBACKS}")
++    
++    # Try to get the user from the session (this should work with fallbacks)
++    from django.contrib.auth import get_user
++    retrieved_user = get_user(request)
++    
++    print(f"Retrieved user: {retrieved_user}")
++    print(f"Is anonymous: {retrieved_user.is_anonymous}")
++    
++    # Generate new hash with new key
++    new_hash = user.get_session_auth_hash()
++    print(f"New session hash: {new_hash}")
++    print(f"Hashes match: {original_hash == new_hash}")
++    
++    if retrieved_user.is_anonymous:
++        print("ISSUE REPRODUCED: User was logged out after secret key rotation!")
++        print("This demonstrates that SECRET_KEY_FALLBACKS is not used for session verification.")
++        return False
++    else:
++        print("No issue found - user session is still valid.")
++        return True
++
++if __name__ == '__main__':
++    test_session_fallback_issue()
+diff --git a/test_session_fallback_core.py b/test_session_fallback_core.py
+new file mode 100644
+index 0000000000..c43243e0a3
+--- /dev/null
++++ b/test_session_fallback_core.py
+@@ -0,0 +1,80 @@
++#!/usr/bin/env python3
++"""
++Script to reproduce the SECRET_KEY_FALLBACKS issue with sessions.
++"""
++import os
++import sys
++
++# Configure Django settings first
++import django
++from django.conf import settings
++
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        SECRET_KEY='original-secret-key',
++        SECRET_KEY_FALLBACKS=[],
++        INSTALLED_APPS=[
++            'django.contrib.auth',
++            'django.contrib.contenttypes',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Now we can import Django models
++from django.utils.crypto import salted_hmac, constant_time_compare
++
++def test_session_fallback_issue():
++    """
++    Test that demonstrates the SECRET_KEY_FALLBACKS issue with sessions.
++    """
++    # Simulate generating a session auth hash with original key
++    key_salt = "django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash"
++    password = "test_password_hash"
++    
++    # Generate hash with original key
++    original_hash = salted_hmac(key_salt, password, algorithm="sha256").hexdigest()
++    print(f"Original session hash: {original_hash}")
++    
++    # Now simulate rotating the secret key
++    original_secret = settings.SECRET_KEY
++    settings.SECRET_KEY = 'new-secret-key'
++    settings.SECRET_KEY_FALLBACKS = [original_secret]
++    
++    print(f"New SECRET_KEY: {settings.SECRET_KEY}")
++    print(f"SECRET_KEY_FALLBACKS: {settings.SECRET_KEY_FALLBACKS}")
++    
++    # Generate new hash with new key
++    new_hash = salted_hmac(key_salt, password, algorithm="sha256").hexdigest()
++    print(f"New session hash: {new_hash}")
++    print(f"Hashes match: {original_hash == new_hash}")
++    
++    # This is the current behavior - it only checks the new hash
++    current_behavior = constant_time_compare(original_hash, new_hash)
++    print(f"Current behavior (only new key): {current_behavior}")
++    
++    # This is what it should do - check all fallback keys
++    correct_behavior = False
++    for secret in [settings.SECRET_KEY] + settings.SECRET_KEY_FALLBACKS:
++        test_hash = salted_hmac(key_salt, password, secret=secret, algorithm="sha256").hexdigest()
++        if constant_time_compare(original_hash, test_hash):
++            correct_behavior = True
++            print(f"Match found with secret: {secret[:20]}...")
++            break
++    
++    print(f"Correct behavior (with fallbacks): {correct_behavior}")
++    
++    if not current_behavior and correct_behavior:
++        print("ISSUE REPRODUCED: Session verification fails with current behavior but should work with fallbacks!")
++        return False
++    elif current_behavior:
++        print("No issue found - hashes match (unexpected)")
++        return True
++    else:
++        print("Issue exists but fallbacks don't help (unexpected)")
++        return False
++
++if __name__ == '__main__':
++    test_session_fallback_issue()
+diff --git a/test_session_fallback_simple.py b/test_session_fallback_simple.py
+new file mode 100644
+index 0000000000..42945ba50b
+--- /dev/null
++++ b/test_session_fallback_simple.py
+@@ -0,0 +1,94 @@
++#!/usr/bin/env python3
++"""
++Script to reproduce the SECRET_KEY_FALLBACKS issue with sessions.
++"""
++import os
++import sys
++
++# Configure Django settings first
++import django
++from django.conf import settings
++
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        SECRET_KEY='original-secret-key',
++        SECRET_KEY_FALLBACKS=[],
++        INSTALLED_APPS=[
++            'django.contrib.auth',
++            'django.contrib.contenttypes',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Now we can import Django models
++from django.contrib.auth.base_user import AbstractBaseUser
++from django.contrib.auth import get_user
++from django.test import RequestFactory
++
++class MockUser(AbstractBaseUser):
++    """Mock user class for testing"""
++    USERNAME_FIELD = 'username'
++    
++    def __init__(self, username, password):
++        self.username = username
++        self.password = password
++        self.pk = 1
++    
++    def get_username(self):
++        return self.username
++
++def test_session_fallback_issue():
++    """
++    Test that demonstrates the SECRET_KEY_FALLBACKS issue with sessions.
++    """
++    factory = RequestFactory()
++    
++    # Create a mock user
++    user = MockUser('testuser', 'testpass')
++    
++    # Simulate login with original secret key
++    request = factory.get('/')
++    request.session = {}
++    
++    # Set session data as if the user was logged in with the original key
++    request.session['_auth_user_id'] = str(user.pk)
++    request.session['_auth_user_backend'] = 'django.contrib.auth.backends.ModelBackend'
++    
++    # Generate session auth hash with original key
++    original_hash = user.get_session_auth_hash()
++    request.session['_auth_user_hash'] = original_hash
++    
++    print(f"Original session hash: {original_hash}")
++    
++    # Now simulate rotating the secret key
++    original_secret = settings.SECRET_KEY
++    settings.SECRET_KEY = 'new-secret-key'
++    settings.SECRET_KEY_FALLBACKS = [original_secret]
++    
++    print(f"New SECRET_KEY: {settings.SECRET_KEY}")
++    print(f"SECRET_KEY_FALLBACKS: {settings.SECRET_KEY_FALLBACKS}")
++    
++    # Try to get the user from the session (this should work with fallbacks)
++    retrieved_user = get_user(request)
++    
++    print(f"Retrieved user: {retrieved_user}")
++    print(f"Is anonymous: {retrieved_user.is_anonymous}")
++    
++    # Generate new hash with new key
++    new_hash = user.get_session_auth_hash()
++    print(f"New session hash: {new_hash}")
++    print(f"Hashes match: {original_hash == new_hash}")
++    
++    if retrieved_user.is_anonymous:
++        print("ISSUE REPRODUCED: User was logged out after secret key rotation!")
++        print("This demonstrates that SECRET_KEY_FALLBACKS is not used for session verification.")
++        return False
++    else:
++        print("No issue found - user session is still valid.")
++        return True
++
++if __name__ == '__main__':
++    test_session_fallback_issue()
+diff --git a/test_session_fix.py b/test_session_fix.py
+new file mode 100644
+index 0000000000..b616ccd787
+--- /dev/null
++++ b/test_session_fix.py
+@@ -0,0 +1,125 @@
++#!/usr/bin/env python3
++"""
++Test script to verify the SECRET_KEY_FALLBACKS fix for sessions.
++"""
++import os
++import sys
++
++# Configure Django settings first
++import django
++from django.conf import settings
++
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        SECRET_KEY='original-secret-key',
++        SECRET_KEY_FALLBACKS=[],
++        INSTALLED_APPS=[
++            'django.contrib.auth',
++            'django.contrib.contenttypes',
++        ],
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Now we can import Django models
++from django.contrib.auth.base_user import AbstractBaseUser
++from django.test import RequestFactory
++
++class MockUser:
++    """Mock user class for testing"""
++    def __init__(self, username, password):
++        self.username = username
++        self.password = password
++        self.pk = 1
++        self.is_authenticated = True
++    
++    def get_username(self):
++        return self.username
++    
++    def get_session_auth_hash(self):
++        """
++        Return an HMAC of the password field.
++        """
++        key_salt = "django.contrib.auth.models.AbstractBaseUser.get_session_auth_hash"
++        from django.utils.crypto import salted_hmac
++        return salted_hmac(
++            key_salt,
++            self.password,
++            algorithm="sha256",
++        ).hexdigest()
++
++class MockBackend:
++    """Mock authentication backend"""
++    def get_user(self, user_id):
++        if user_id == 1:
++            return mock_user
++        return None
++
++def test_session_fallback_fix():
++    """
++    Test that the SECRET_KEY_FALLBACKS fix works for sessions.
++    """
++    global mock_user
++    mock_user = MockUser('testuser', 'testpass')
++    
++    factory = RequestFactory()
++    
++    # Simulate login with original secret key
++    request = factory.get('/')
++    request.session = {}
++    
++    # Set session data as if the user was logged in with the original key
++    request.session['_auth_user_id'] = str(mock_user.pk)
++    request.session['_auth_user_backend'] = 'django.contrib.auth.backends.ModelBackend'
++    
++    # Generate session auth hash with original key
++    original_hash = mock_user.get_session_auth_hash()
++    request.session['_auth_user_hash'] = original_hash
++    
++    print(f"Original session hash: {original_hash}")
++    
++    # Now simulate rotating the secret key
++    original_secret = settings.SECRET_KEY
++    settings.SECRET_KEY = 'new-secret-key'
++    settings.SECRET_KEY_FALLBACKS = [original_secret]
++    
++    print(f"New SECRET_KEY: {settings.SECRET_KEY}")
++    print(f"SECRET_KEY_FALLBACKS: {settings.SECRET_KEY_FALLBACKS}")
++    
++    # Generate new hash with new key
++    new_hash = mock_user.get_session_auth_hash()
++    print(f"New session hash: {new_hash}")
++    print(f"Hashes match: {original_hash == new_hash}")
++    
++    # Monkey patch the backend loading to use our mock backend
++    from django.contrib.auth import load_backend
++    original_load_backend = load_backend
++    
++    def mock_load_backend(path):
++        if path == 'django.contrib.auth.backends.ModelBackend':
++            return MockBackend()
++        return original_load_backend(path)
++    
++    # Apply the monkey patch
++    import django.contrib.auth
++    django.contrib.auth.load_backend = mock_load_backend
++    
++    # Try to get the user from the session (this should work with fallbacks now)
++    from django.contrib.auth import get_user
++    retrieved_user = get_user(request)
++    
++    print(f"Retrieved user: {retrieved_user}")
++    print(f"Is anonymous: {getattr(retrieved_user, 'is_anonymous', 'N/A')}")
++    print(f"Is authenticated: {getattr(retrieved_user, 'is_authenticated', 'N/A')}")
++    
++    if hasattr(retrieved_user, 'is_anonymous') and retrieved_user.is_anonymous:
++        print("ISSUE STILL EXISTS: User was logged out after secret key rotation!")
++        return False
++    else:
++        print("SUCCESS: User session is still valid after secret key rotation!")
++        return True
++
++if __name__ == '__main__':
++    test_session_fallback_fix()

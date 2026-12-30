@@ -1,0 +1,146 @@
+diff --git a/src/flask/blueprints.py b/src/flask/blueprints.py
+index eb50585d..fe35bfe9 100644
+--- a/src/flask/blueprints.py
++++ b/src/flask/blueprints.py
+@@ -192,6 +192,8 @@ class Blueprint(Scaffold):
+ 
+         if "." in name:
+             raise ValueError("'name' may not contain a dot '.' character.")
++        if not name or name.isspace():
++            raise ValueError("name may not be empty.")
+ 
+         self.name = name
+         self.url_prefix = url_prefix
+@@ -421,6 +423,8 @@ class Blueprint(Scaffold):
+ 
+         if view_func and hasattr(view_func, "__name__") and "." in view_func.__name__:
+             raise ValueError("'view_func' name may not contain a dot '.' character.")
++        if not name or name.isspace():
++            raise ValueError("name may not be empty.")
+ 
+         self.record(
+             lambda s: s.add_url_rule(
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 00000000..c3a9e4e3
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,61 @@
++#!/usr/bin/env python3
++"""Test script to verify Blueprint name validation for edge cases."""
++
++import sys
++sys.path.insert(0, 'src')
++
++from flask import Blueprint
++
++def test_case(name, description, should_raise=True):
++    """Test creating a Blueprint with a specific name."""
++    try:
++        blueprint = Blueprint(name, __name__)
++        if should_raise:
++            print(f"ERROR: {description} - Expected ValueError but Blueprint was created successfully!")
++            return False
++        else:
++            print(f"SUCCESS: {description} - Blueprint created successfully as expected.")
++            return True
++    except ValueError as e:
++        if should_raise:
++            print(f"SUCCESS: {description} - ValueError raised as expected: {e}")
++            return True
++        else:
++            print(f"ERROR: {description} - Unexpected ValueError: {e}")
++            return False
++    except Exception as e:
++        print(f"ERROR: {description} - Unexpected exception: {e}")
++        return False
++
++if __name__ == "__main__":
++    print("Testing Blueprint name validation for edge cases...")
++    
++    test_cases = [
++        ("", "empty string", True),
++        ("   ", "whitespace only", True),
++        ("\t\n", "whitespace (tab/newline) only", True),
++        ("valid_name", "valid name", False),
++        ("name with spaces", "name with spaces", False),
++        ("name-with-dashes", "name with dashes", False),
++        ("name_with_underscores", "name with underscores", False),
++        ("name123", "name with numbers", False),
++        ("name.with.dots", "name with dots", True),  # This should fail due to existing validation
++    ]
++    
++    results = []
++    for name, description, should_raise in test_cases:
++        print(f"\nTesting: {description}")
++        result = test_case(name, description, should_raise)
++        results.append(result)
++    
++    print(f"\nResults:")
++    passed = sum(results)
++    total = len(results)
++    print(f"Passed: {passed}/{total}")
++    
++    if passed == total:
++        print("\nAll edge case tests PASSED!")
++        sys.exit(0)
++    else:
++        print("\nSome edge case tests FAILED!")
++        sys.exit(1)
+diff --git a/test_empty_blueprint_name.py b/test_empty_blueprint_name.py
+new file mode 100644
+index 00000000..a21eec06
+--- /dev/null
++++ b/test_empty_blueprint_name.py
+@@ -0,0 +1,51 @@
++#!/usr/bin/env python3
++"""Test script to verify that Blueprint raises ValueError for empty names."""
++
++import sys
++sys.path.insert(0, 'src')
++
++from flask import Blueprint
++
++def test_empty_name():
++    """Test that creating a Blueprint with an empty name raises ValueError."""
++    try:
++        # This should raise a ValueError
++        blueprint = Blueprint("", __name__)
++        print("ERROR: Blueprint with empty name was created successfully!")
++        return False
++    except ValueError as e:
++        print(f"SUCCESS: ValueError raised as expected: {e}")
++        return True
++    except Exception as e:
++        print(f"ERROR: Unexpected exception: {e}")
++        return False
++
++def test_valid_name():
++    """Test that creating a Blueprint with a valid name works."""
++    try:
++        # This should work fine
++        blueprint = Blueprint("test_blueprint", __name__)
++        print("SUCCESS: Blueprint with valid name was created successfully!")
++        return True
++    except Exception as e:
++        print(f"ERROR: Unexpected exception with valid name: {e}")
++        return False
++
++if __name__ == "__main__":
++    print("Testing Blueprint name validation...")
++    print("\n1. Testing empty name:")
++    empty_test_passed = test_empty_name()
++    
++    print("\n2. Testing valid name:")
++    valid_test_passed = test_valid_name()
++    
++    print(f"\nResults:")
++    print(f"Empty name test: {'PASSED' if empty_test_passed else 'FAILED'}")
++    print(f"Valid name test: {'PASSED' if valid_test_passed else 'FAILED'}")
++    
++    if empty_test_passed and valid_test_passed:
++        print("\nAll tests PASSED!")
++        sys.exit(0)
++    else:
++        print("\nSome tests FAILED!")
++        sys.exit(1)

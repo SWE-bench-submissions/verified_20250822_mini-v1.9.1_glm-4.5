@@ -1,0 +1,244 @@
+diff --git a/lib/matplotlib/backends/backend_agg.py b/lib/matplotlib/backends/backend_agg.py
+index 7d038a998f..22907b00d9 100644
+--- a/lib/matplotlib/backends/backend_agg.py
++++ b/lib/matplotlib/backends/backend_agg.py
+@@ -206,7 +206,7 @@ class RendererAgg(RendererBase):
+         # space) in the following call to draw_text_image).
+         font.set_text(s, 0, flags=get_hinting_flag())
+         font.draw_glyphs_to_bitmap(
+-            antialiased=mpl.rcParams['text.antialiased'])
++            antialiased=gc.get_antialiased())
+         d = font.get_descent() / 64.0
+         # The descent needs to be adjusted for the angle.
+         xo, yo = font.get_bitmap_offset()
+diff --git a/lib/matplotlib/backends/backend_cairo.py b/lib/matplotlib/backends/backend_cairo.py
+index 9ccadcdf1c..7f1888b4dd 100644
+--- a/lib/matplotlib/backends/backend_cairo.py
++++ b/lib/matplotlib/backends/backend_cairo.py
+@@ -205,7 +205,7 @@ class RendererCairo(RendererBase):
+             ctx.set_font_size(self.points_to_pixels(prop.get_size_in_points()))
+             opts = cairo.FontOptions()
+             opts.set_antialias(
+-                cairo.ANTIALIAS_DEFAULT if mpl.rcParams["text.antialiased"]
++                cairo.ANTIALIAS_DEFAULT if gc.get_antialiased()
+                 else cairo.ANTIALIAS_NONE)
+             ctx.set_font_options(opts)
+             if angle:
+diff --git a/lib/matplotlib/text.py b/lib/matplotlib/text.py
+index 4591316cf9..185cde18dd 100644
+--- a/lib/matplotlib/text.py
++++ b/lib/matplotlib/text.py
+@@ -111,6 +111,7 @@ class Text(Artist):
+                  rotation=None,
+                  linespacing=None,
+                  rotation_mode=None,
++        antialiased=None,
+                  usetex=None,          # defaults to rcParams['text.usetex']
+                  wrap=False,
+                  transform_rotates_text=False,
+@@ -144,6 +145,7 @@ class Text(Artist):
+             wrap=wrap,
+             verticalalignment=verticalalignment,
+             horizontalalignment=horizontalalignment,
++            antialiased=antialiased,
+             multialignment=multialignment,
+             rotation=rotation,
+             transform_rotates_text=transform_rotates_text,
+@@ -167,6 +169,7 @@ class Text(Artist):
+         transform_rotates_text=False,
+         linespacing=None,
+         rotation_mode=None,
++        antialiased=None,
+     ):
+         self.set_text(text)
+         self.set_color(
+@@ -186,6 +189,7 @@ class Text(Artist):
+         if linespacing is None:
+             linespacing = 1.2  # Maybe use rcParam later.
+         self.set_linespacing(linespacing)
++        self.set_antialiased(antialiased if antialiased is not None else mpl.rcParams["text.antialiased"])
+         self.set_rotation_mode(rotation_mode)
+ 
+     def update(self, kwargs):
+@@ -738,6 +742,7 @@ class Text(Artist):
+             gc.set_alpha(self.get_alpha())
+             gc.set_url(self._url)
+             self._set_gc_clip(gc)
++            gc.set_antialiased(self.get_antialiased())
+ 
+             angle = self.get_rotation()
+ 
+@@ -774,6 +779,21 @@ class Text(Artist):
+         """Return the color of the text."""
+         return self._color
+ 
++    def get_antialiased(self):
++        """Return whether antialiasing is used for drawing."""
++        return self._antialiased
++
++    def set_antialiased(self, aa):
++        """
++        Set whether to use antialiased rendering.
++
++        Parameters
++        ----------
++        aa : bool
++            True to use antialiasing, False to disable.
++        """
++        self._antialiased = bool(aa)
++
+     def get_fontproperties(self):
+         """Return the `.font_manager.FontProperties`."""
+         return self._fontproperties
+diff --git a/test_annotation_antialias.png b/test_annotation_antialias.png
+new file mode 100644
+index 0000000000..d51b6a93ae
+Binary files /dev/null and b/test_annotation_antialias.png differ
+diff --git a/test_annotation_antialias.py b/test_annotation_antialias.py
+new file mode 100644
+index 0000000000..04162266e7
+--- /dev/null
++++ b/test_annotation_antialias.py
+@@ -0,0 +1,27 @@
++import matplotlib.pyplot as plt
++import matplotlib as mpl
++
++# Test antialiased functionality with Annotations
++print("Testing Annotation antialiased functionality...")
++
++# Create a figure with an annotation
++fig, ax = plt.subplots(figsize=(10, 6))
++
++# Create an annotation (which inherits from Text)
++ann = ax.annotate('Test Annotation', xy=(0.5, 0.5), xytext=(0.3, 0.7),
++                  arrowprops=dict(arrowstyle='->'), fontsize=16)
++
++print("Annotation default antialiased:", ann.get_antialiased())
++
++# Test setting antialiased on annotation
++ann.set_antialiased(False)
++print("Annotation antialiased after set to False:", ann.get_antialiased())
++
++ann.set_antialiased(True)
++print("Annotation antialiased after set to True:", ann.get_antialiased())
++
++# Save the figure
++plt.savefig('test_annotation_antialias.png')
++plt.close()
++
++print("Annotation test completed successfully!")
+diff --git a/test_antialias.py b/test_antialias.py
+new file mode 100644
+index 0000000000..ee5cdf06ed
+--- /dev/null
++++ b/test_antialias.py
+@@ -0,0 +1,16 @@
++import matplotlib.pyplot as plt
++import matplotlib as mpl
++
++# Test current behavior
++print("Current rcParams['text.antialiased']:", mpl.rcParams['text.antialiased'])
++
++# Create a figure with some text
++fig, ax = plt.subplots()
++text = ax.text(0.5, 0.5, 'Test Text', fontsize=20)
++
++# Check if text has antialiased methods
++print("Has get_antialiased:", hasattr(text, 'get_antialiased'))
++print("Has set_antialiased:", hasattr(text, 'set_antialiased'))
++
++plt.savefig('test_before.png')
++plt.close()
+diff --git a/test_antialias_comprehensive.png b/test_antialias_comprehensive.png
+new file mode 100644
+index 0000000000..bddc2416d8
+Binary files /dev/null and b/test_antialias_comprehensive.png differ
+diff --git a/test_antialias_comprehensive.py b/test_antialias_comprehensive.py
+new file mode 100644
+index 0000000000..bd86ac295c
+--- /dev/null
++++ b/test_antialias_comprehensive.py
+@@ -0,0 +1,34 @@
++import matplotlib.pyplot as plt
++import matplotlib as mpl
++
++# Test the new antialiased functionality
++print("Testing antialiased functionality...")
++
++# Create a figure with two text objects
++fig, ax = plt.subplots(figsize=(10, 6))
++
++# Text 1: Use default antialiasing (should be True from rcParams)
++text1 = ax.text(0.3, 0.7, 'Default Antialiasing', fontsize=20)
++print("Text1 default antialiased:", text1.get_antialiased())
++
++# Text 2: Explicitly set antialiasing to False
++text2 = ax.text(0.3, 0.3, 'No Antialiasing', fontsize=20)
++text2.set_antialiased(False)
++print("Text2 antialiased after set to False:", text2.get_antialiased())
++
++# Text 3: Explicitly set antialiasing to True
++text3 = ax.text(0.3, 0.5, 'Forced Antialiasing', fontsize=20)
++text3.set_antialiased(True)
++print("Text3 antialiased after set to True:", text3.get_antialiased())
++
++# Test that we can toggle it
++text1.set_antialiased(False)
++print("Text1 antialiased after set to False:", text1.get_antialiased())
++text1.set_antialiased(True)
++print("Text1 antialiased after set to True:", text1.get_antialiased())
++
++# Save the figure to visually inspect
++plt.savefig('test_antialias_comprehensive.png')
++plt.close()
++
++print("Test completed successfully!")
+diff --git a/test_before.png b/test_before.png
+new file mode 100644
+index 0000000000..5753728146
+Binary files /dev/null and b/test_before.png differ
+diff --git a/test_rendering_antialias.png b/test_rendering_antialias.png
+new file mode 100644
+index 0000000000..1b0ee0387f
+Binary files /dev/null and b/test_rendering_antialias.png differ
+diff --git a/test_rendering_antialias.py b/test_rendering_antialias.py
+new file mode 100644
+index 0000000000..a31eaa360d
+--- /dev/null
++++ b/test_rendering_antialias.py
+@@ -0,0 +1,35 @@
++import matplotlib.pyplot as plt
++import matplotlib as mpl
++
++# Test that per-text antialiased overrides global rcParams
++print("Testing per-text antialiased rendering...")
++
++# Save original rcParams
++original_aa = mpl.rcParams['text.antialiased']
++print("Original rcParams['text.antialiased']:", original_aa)
++
++# Change global setting to False
++mpl.rcParams['text.antialiased'] = False
++print("Changed rcParams['text.antialiased'] to:", mpl.rcParams['text.antialiased'])
++
++# Create figure with text objects
++fig, ax = plt.subplots(figsize=(10, 6))
++
++# Text 1: Should use global setting (False)
++text1 = ax.text(0.3, 0.7, 'Global Setting (False)', fontsize=20)
++print("Text1 antialiased (should be False):", text1.get_antialiased())
++
++# Text 2: Override global setting to True
++text2 = ax.text(0.3, 0.3, 'Override to True', fontsize=20)
++text2.set_antialiased(True)
++print("Text2 antialiased (should be True):", text2.get_antialiased())
++
++# Save figure
++plt.savefig('test_rendering_antialias.png')
++plt.close()
++
++# Restore original setting
++mpl.rcParams['text.antialiased'] = original_aa
++print("Restored rcParams['text.antialiased'] to:", mpl.rcParams['text.antialiased'])
++
++print("Rendering test completed successfully!")

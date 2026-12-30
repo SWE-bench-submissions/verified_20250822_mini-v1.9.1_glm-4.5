@@ -1,0 +1,168 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..efbec0b2
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,15 @@
++import xarray as xr
++
++print("Reproducing the issue...")
++
++try:
++    ds = xr.Dataset(coords={"a": ("x", [1, 2, 3]), "b": ("x", ['a', 'b', 'c'])})
++    print("Created initial dataset")
++    ds_with_index = ds.set_index(z=['a', 'b'])
++    print("Set index")
++    ds_reset = ds_with_index.reset_index("z", drop=True)
++    print("Reset index - SUCCESS!")
++except Exception as e:
++    print(f"Error occurred: {e}")
++    import traceback
++    traceback.print_exc()
+diff --git a/reproduce_issue_detailed.py b/reproduce_issue_detailed.py
+new file mode 100644
+index 00000000..9a437ab2
+--- /dev/null
++++ b/reproduce_issue_detailed.py
+@@ -0,0 +1,37 @@
++import xarray as xr
++
++print("Reproducing the issue in detail...")
++
++# Create dataset
++ds = xr.Dataset(coords={"a": ("x", [1, 2, 3]), "b": ("x", ['a', 'b', 'c'])})
++print("Created initial dataset")
++print(f"_variables: {list(ds._variables.keys())}")
++print(f"_coord_names: {list(ds._coord_names)}")
++
++# Set index
++ds_with_index = ds.set_index(z=['a', 'b'])
++print("\nAfter set_index:")
++print(f"_variables: {list(ds_with_index._variables.keys())}")
++print(f"_coord_names: {list(ds_with_index._coord_names)}")
++
++# Reset index with drop=True
++try:
++    ds_reset = ds_with_index.reset_index("z", drop=True)
++    print("\nAfter reset_index:")
++    print(f"_variables: {list(ds_reset._variables.keys())}")
++    print(f"_coord_names: {list(ds_reset._coord_names)}")
++    
++    # Try to access data variables (this should trigger the error)
++    print(f"Number of data variables: {len(ds_reset.data_vars)}")
++    print("SUCCESS!")
++    
++except Exception as e:
++    print(f"Error occurred: {e}")
++    import traceback
++    traceback.print_exc()
++    
++    # Debug info
++    print(f"\nDebug info:")
++    print(f"len(_variables): {len(ds_reset._variables)}")
++    print(f"len(_coord_names): {len(ds_reset._coord_names)}")
++    print(f"Calculation: {len(ds_reset._variables)} - {len(ds_reset._coord_names)} = {len(ds_reset._variables) - len(ds_reset._coord_names)}")
+diff --git a/test_fix_comprehensive.py b/test_fix_comprehensive.py
+new file mode 100644
+index 00000000..7c1fc428
+--- /dev/null
++++ b/test_fix_comprehensive.py
+@@ -0,0 +1,67 @@
++import xarray as xr
++
++print("Testing the fix comprehensively...")
++
++def test_case(description, ds):
++    print(f"\n=== {description} ===")
++    try:
++        print(f"_variables: {list(ds._variables.keys())}")
++        print(f"_coord_names: {list(ds._coord_names)}")
++        
++        # Test data_vars length
++        data_vars_len = len(ds.data_vars)
++        print(f"len(data_vars): {data_vars_len}")
++        
++        # Test data_vars iteration
++        data_vars_list = list(ds.data_vars)
++        print(f"data_vars: {data_vars_list}")
++        
++        # Verify consistency between __len__ and __iter__
++        if data_vars_len == len(data_vars_list):
++            print("✓ __len__ and __iter__ are consistent")
++        else:
++            print("✗ __len__ and __iter__ are inconsistent!")
++            return False
++            
++        # Test that __len__ is never negative
++        if data_vars_len >= 0:
++            print("✓ __len__ is non-negative")
++        else:
++            print("✗ __len__ is negative!")
++            return False
++            
++        return True
++    except Exception as e:
++        print(f"✗ Error: {e}")
++        import traceback
++        traceback.print_exc()
++        return False
++
++# Test 1: Normal dataset
++print("\n" + "="*50)
++print("TEST 1: Normal dataset")
++ds1 = xr.Dataset({'temp': ('x', [1, 2, 3])}, coords={'x': [1, 2, 3]})
++test_case("Normal dataset", ds1)
++
++# Test 2: The original problematic case
++print("\n" + "="*50)
++print("TEST 2: Original problematic case")
++ds2 = xr.Dataset(coords={"a": ("x", [1, 2, 3]), "b": ("x", ['a', 'b', 'c'])})
++ds2_indexed = ds2.set_index(z=['a', 'b'])
++ds2_reset = ds2_indexed.reset_index("z", drop=True)
++test_case("After reset_index with drop=True", ds2_reset)
++
++# Test 3: Dataset with only coordinates
++print("\n" + "="*50)
++print("TEST 3: Dataset with only coordinates")
++ds3 = xr.Dataset(coords={'x': [1, 2, 3], 'y': ['a', 'b', 'c']})
++test_case("Dataset with only coordinates", ds3)
++
++# Test 4: Empty dataset
++print("\n" + "="*50)
++print("TEST 4: Empty dataset")
++ds4 = xr.Dataset()
++test_case("Empty dataset", ds4)
++
++print("\n" + "="*50)
++print("All tests completed!")
+diff --git a/test_original_example.py b/test_original_example.py
+new file mode 100644
+index 00000000..88f7a594
+--- /dev/null
++++ b/test_original_example.py
+@@ -0,0 +1,12 @@
++import xarray as xr
++
++print("Testing original PR example...")
++
++try:
++    ds = xr.Dataset(coords={"a": ("x", [1, 2, 3]), "b": ("x", ['a', 'b', 'c'])})
++    ds.set_index(z=['a', 'b']).reset_index("z", drop=True)
++    print("✓ Original example works correctly!")
++except Exception as e:
++    print(f"✗ Error: {e}")
++    import traceback
++    traceback.print_exc()
+diff --git a/xarray/core/dataset.py b/xarray/core/dataset.py
+index 620f32f8..2bcbeb52 100644
+--- a/xarray/core/dataset.py
++++ b/xarray/core/dataset.py
+@@ -365,7 +365,7 @@ class DataVariables(Mapping[Any, "DataArray"]):
+         )
+ 
+     def __len__(self) -> int:
+-        return len(self._dataset._variables) - len(self._dataset._coord_names)
++        return len([key for key in self._dataset._variables if key not in self._dataset._coord_names])
+ 
+     def __contains__(self, key: Hashable) -> bool:
+         return key in self._dataset._variables and key not in self._dataset._coord_names

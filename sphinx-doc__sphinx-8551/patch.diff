@@ -1,0 +1,580 @@
+diff --git a/setup.py b/setup.py
+index 8d40de1a8..03f325278 100644
+--- a/setup.py
++++ b/setup.py
+@@ -15,22 +15,22 @@ if sys.version_info < (3, 5):
+     sys.exit(1)
+ 
+ install_requires = [
+-    'sphinxcontrib-applehelp',
+-    'sphinxcontrib-devhelp',
++    'sphinxcontrib-applehelp<=1.0.7',
++    'sphinxcontrib-devhelp<=1.0.5',
+     'sphinxcontrib-jsmath',
+-    'sphinxcontrib-htmlhelp',
+-    'sphinxcontrib-serializinghtml',
+-    'sphinxcontrib-qthelp',
+-    'Jinja2>=2.3',
++    'sphinxcontrib-htmlhelp<=2.0.4',
++    'sphinxcontrib-serializinghtml<=1.1.9',
++    'sphinxcontrib-qthelp<=1.0.6',
++    'Jinja2<3.0',
+     'Pygments>=2.0',
+     'docutils>=0.12',
+     'snowballstemmer>=1.1',
+     'babel>=1.3',
+-    'alabaster>=0.7,<0.8',
++    'alabaster>=0.7,<0.7.12',
+     'imagesize',
+     'requests>=2.5.0',
+     'setuptools',
+-    'packaging',
++    'packaging', 'markupsafe<=2.0.1',
+ ]
+ 
+ extras_require = {
+diff --git a/sphinx/domains/python.py b/sphinx/domains/python.py
+index 79d7e4f46..270d86767 100644
+--- a/sphinx/domains/python.py
++++ b/sphinx/domains/python.py
+@@ -91,10 +91,10 @@ def type_to_xref(text: str, env: BuildEnvironment = None) -> addnodes.pending_xr
+     else:
+         kwargs = {}
+ 
+-    return pending_xref('', nodes.Text(text),
+-                        refdomain='py', reftype=reftype, reftarget=text, **kwargs)
+-
+-
++    refnode = pending_xref('', nodes.Text(text),
++                               refdomain='py', reftype=reftype, reftarget=text, **kwargs)
++    refnode['refspecific'] = True
++    return refnode
+ def _parse_annotation(annotation: str, env: BuildEnvironment = None) -> List[Node]:
+     """Parse type annotation."""
+     def unparse(node: ast.AST) -> List[Node]:
+@@ -272,6 +272,12 @@ class PyXrefMixin:
+         result = super().make_xref(rolename, domain, target,  # type: ignore
+                                    innernode, contnode, env)
+         result['refspecific'] = True
++        # Set py:module and py:class from environment if available
++        if env:
++            if 'py:module' not in result:
++                result['py:module'] = env.ref_context.get('py:module')
++            if 'py:class' not in result:
++                result['py:class'] = env.ref_context.get('py:class')
+         if target.startswith(('.', '~')):
+             prefix, result['reftarget'] = target[0], target[1:]
+             if prefix == '.':
+@@ -1266,11 +1272,23 @@ class PythonDomain(Domain):
+                     elif name in self.objects and self.objects[name].objtype in objtypes:
+                         newname = name
+                     else:
+-                        # "fuzzy" searching mode
++                        # "fuzzy" searching mode - prefer current module context
+                         searchname = '.' + name
+-                        matches = [(oname, self.objects[oname]) for oname in self.objects
+-                                   if oname.endswith(searchname) and
+-                                   self.objects[oname].objtype in objtypes]
++                        potential_matches = [(oname, self.objects[oname]) for oname in self.objects
++                                            if oname.endswith(searchname) and
++                                            self.objects[oname].objtype in objtypes]
++                        
++                        # If we have a modname, prefer matches that start with the current module
++                        if modname and potential_matches:
++                            # First try to find matches that start with the current module
++                            current_module_matches = [(oname, obj) for oname, obj in potential_matches
++                                                    if oname.startswith(modname + '.')]
++                            if current_module_matches:
++                                matches = current_module_matches
++                            else:
++                                matches = potential_matches
++                        else:
++                            matches = potential_matches
+         else:
+             # NOTE: searching for exact match, object type is not considered
+             if name in self.objects:
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100755
+index 000000000..94ebeaa53
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,92 @@
++#!/usr/bin/env python3
++
++"""Comprehensive test to understand the :type: and :rtype: cross-referencing issue."""
++
++import tempfile
++import os
++import subprocess
++import sys
++
++# Create a test RST file with more explicit debugging
++test_rst = """
++Test Document
++=============
++
++.. py:class:: mod.A
++   :module: mod
++
++.. py:class:: mod.submod.A
++   :module: mod.submod
++
++Test 1: No current module set
++-----------------------------
++
++.. py:function:: f1()
++
++   :param A a1: Should be ambiguous
++   :type a1: A
++   :rtype: A
++
++Test 2: Current module set to mod
++---------------------------------
++
++.. py:currentmodule:: mod
++
++.. py:function:: f2()
++
++   :param A a2: Should resolve to mod.A
++   :type a2: A
++   :rtype: A
++
++Test 3: Current module set to mod.submod
++------------------------------------------
++
++.. py:currentmodule:: mod.submod
++
++.. py:function:: f3()
++
++   :param A a3: Should resolve to mod.submod.A
++   :type a3: A
++   :rtype: A
++"""
++
++def main():
++    # Create temporary directory
++    with tempfile.TemporaryDirectory() as temp_dir:
++        # Write test RST file
++        rst_file = os.path.join(temp_dir, "index.rst")
++        with open(rst_file, "w") as f:
++            f.write(test_rst)
++        
++        # Create conf.py
++        conf_file = os.path.join(temp_dir, "conf.py")
++        with open(conf_file, "w") as f:
++            f.write("""
++extensions = []
++master_doc = 'index'
++""")
++        
++        # Run sphinx-build with verbose output
++        cmd = [
++            sys.executable, "-m", "sphinx", 
++            "-b", "html", 
++            "-v",  # verbose
++            temp_dir, 
++            os.path.join(temp_dir, "_build")
++        ]
++        
++        print("Running sphinx-build...")
++        print("Command:", " ".join(cmd))
++        
++        try:
++            result = subprocess.run(cmd, capture_output=True, text=True, cwd=temp_dir)
++            print("STDOUT:")
++            print(result.stdout)
++            print("STDERR:")
++            print(result.stderr)
++            print("Return code:", result.returncode)
++        except Exception as e:
++            print(f"Error running sphinx-build: {e}")
++
++if __name__ == "__main__":
++    main()
+diff --git a/test_comprehensive_fixed.py b/test_comprehensive_fixed.py
+new file mode 100755
+index 000000000..0de4facb3
+--- /dev/null
++++ b/test_comprehensive_fixed.py
+@@ -0,0 +1,90 @@
++#!/usr/bin/env python3
++
++"""Fixed comprehensive test to understand the :type: and :rtype: cross-referencing issue."""
++
++import tempfile
++import os
++import subprocess
++import sys
++
++# Create a test RST file with correct class definitions
++test_rst = """
++Test Document
++=============
++
++.. py:class:: mod.A
++
++.. py:class:: mod.submod.A
++
++Test 1: No current module set
++-----------------------------
++
++.. py:function:: f1()
++
++   :param A a1: Should be ambiguous
++   :type a1: A
++   :rtype: A
++
++Test 2: Current module set to mod
++---------------------------------
++
++.. py:currentmodule:: mod
++
++.. py:function:: f2()
++
++   :param A a2: Should resolve to mod.A
++   :type a2: A
++   :rtype: A
++
++Test 3: Current module set to mod.submod
++------------------------------------------
++
++.. py:currentmodule:: mod.submod
++
++.. py:function:: f3()
++
++   :param A a3: Should resolve to mod.submod.A
++   :type a3: A
++   :rtype: A
++"""
++
++def main():
++    # Create temporary directory
++    with tempfile.TemporaryDirectory() as temp_dir:
++        # Write test RST file
++        rst_file = os.path.join(temp_dir, "index.rst")
++        with open(rst_file, "w") as f:
++            f.write(test_rst)
++        
++        # Create conf.py
++        conf_file = os.path.join(temp_dir, "conf.py")
++        with open(conf_file, "w") as f:
++            f.write("""
++extensions = []
++master_doc = 'index'
++""")
++        
++        # Run sphinx-build with verbose output
++        cmd = [
++            sys.executable, "-m", "sphinx", 
++            "-b", "html", 
++            "-v",  # verbose
++            temp_dir, 
++            os.path.join(temp_dir, "_build")
++        ]
++        
++        print("Running sphinx-build...")
++        print("Command:", " ".join(cmd))
++        
++        try:
++            result = subprocess.run(cmd, capture_output=True, text=True, cwd=temp_dir)
++            print("STDOUT:")
++            print(result.stdout)
++            print("STDERR:")
++            print(result.stderr)
++            print("Return code:", result.returncode)
++        except Exception as e:
++            print(f"Error running sphinx-build: {e}")
++
++if __name__ == "__main__":
++    main()
+diff --git a/test_pr_reproduction.py b/test_pr_reproduction.py
+new file mode 100755
+index 000000000..904cc02eb
+--- /dev/null
++++ b/test_pr_reproduction.py
+@@ -0,0 +1,99 @@
++#!/usr/bin/env python3
++
++"""Test to reproduce the exact scenario from the PR description."""
++
++import tempfile
++import os
++import subprocess
++import sys
++
++# Create the exact test RST file from the PR description
++test_rst = """
++.. py:class:: mod.A
++.. py:class:: mod.submod.A
++
++.. py:function:: f()
++
++	- :py:class:`mod.A`
++	- :py:class:`mod.submod.A`
++
++	:param mod.A a:
++	:param mod.submod.A b:
++	:rtype: mod.A
++	:rtype: mod.submod.A
++
++.. py:currentmodule:: mod
++
++.. py:function:: f()
++
++	- :py:class:`A`
++	- :py:class:`mod.A`
++	- :py:class:`mod.submod.A`
++
++	:param A a:
++	:param mod.A b:
++	:param mod.submod.A c:
++	:rtype: A
++	:rtype: mod.A
++	:rtype: mod.submod.A
++
++.. py:currentmodule:: mod.submod
++
++.. py:function:: f()
++
++	- :py:class:`A`
++	- :py:class:`mod.A`
++	- :py:class:`mod.submod.A`
++
++	:param A a: BUG: links to mod.A instead of mod.submod.A
++	:param mod.A b:
++	:param mod.submod.A c:
++	:rtype: A
++	:rtype: mod.A
++	:rtype: mod.submod.A
++"""
++
++def main():
++    # Create temporary directory
++    with tempfile.TemporaryDirectory() as temp_dir:
++        # Write test RST file
++        rst_file = os.path.join(temp_dir, "index.rst")
++        with open(rst_file, "w") as f:
++            f.write(test_rst)
++        
++        # Create conf.py
++        conf_file = os.path.join(temp_dir, "conf.py")
++        with open(conf_file, "w") as f:
++            f.write("""
++extensions = []
++master_doc = 'index'
++""")
++        
++        # Run sphinx-build
++        cmd = [
++            sys.executable, "-m", "sphinx", 
++            "-b", "html", 
++            temp_dir, 
++            os.path.join(temp_dir, "_build")
++        ]
++        
++        print("Running sphinx-build...")
++        print("Command:", " ".join(cmd))
++        
++        try:
++            result = subprocess.run(cmd, capture_output=True, text=True, cwd=temp_dir)
++            print("STDOUT:")
++            print(result.stdout)
++            print("STDERR:")
++            print(result.stderr)
++            print("Return code:", result.returncode)
++            
++            # Count warnings about ambiguous cross-reference 'A'
++            warnings = result.stderr.count("more than one target found for cross-reference 'A'")
++            print(f"Number of ambiguous 'A' warnings: {warnings}")
++            
++        except Exception as e:
++            print(f"Error running sphinx-build: {e}")
++
++if __name__ == "__main__":
++    main()
+diff --git a/test_reproduction.py b/test_reproduction.py
+new file mode 100755
+index 000000000..0f520adc8
+--- /dev/null
++++ b/test_reproduction.py
+@@ -0,0 +1,96 @@
++#!/usr/bin/env python3
++
++"""Script to reproduce the issue with :type: and :rtype: cross-referencing."""
++
++import tempfile
++import os
++import subprocess
++import sys
++
++# Create a test RST file
++test_rst = """
++.. py:class:: mod.A
++
++.. py:class:: mod.submod.A
++
++.. py:function:: f()
++
++   - :py:class:`mod.A`
++   - :py:class:`mod.submod.A`
++
++   :param mod.A a:
++   :param mod.submod.A b:
++   :rtype: mod.A
++   :rtype: mod.submod.A
++
++.. py:currentmodule:: mod
++
++.. py:function:: f()
++
++   - :py:class:`A`
++   - :py:class:`mod.A`
++   - :py:class:`mod.submod.A`
++
++   :param A a:
++   :param mod.A b:
++   :param mod.submod.A c:
++   :rtype: A
++   :rtype: mod.A
++   :rtype: mod.submod.A
++
++.. py:currentmodule:: mod.submod
++
++.. py:function:: f()
++
++   - :py:class:`A`
++   - :py:class:`mod.A`
++   - :py:class:`mod.submod.A`
++
++   :param A a: BUG: links to mod.A instead of mod.submod.A
++   :param mod.A b:
++   :param mod.submod.A c:
++   :rtype: A
++   :rtype: mod.A
++   :rtype: mod.submod.A
++"""
++
++def main():
++    # Create temporary directory
++    with tempfile.TemporaryDirectory() as temp_dir:
++        # Write test RST file
++        rst_file = os.path.join(temp_dir, "index.rst")
++        with open(rst_file, "w") as f:
++            f.write(test_rst)
++        
++        # Create conf.py
++        conf_file = os.path.join(temp_dir, "conf.py")
++        with open(conf_file, "w") as f:
++            f.write("""
++extensions = ['sphinx.ext.autodoc']
++master_doc = 'index'
++""")
++        
++        # Run sphinx-build
++        cmd = [
++            sys.executable, "-m", "sphinx", 
++            "-b", "html", 
++            "-W",  # Turn warnings into errors
++            temp_dir, 
++            os.path.join(temp_dir, "_build")
++        ]
++        
++        print("Running sphinx-build...")
++        print("Command:", " ".join(cmd))
++        
++        try:
++            result = subprocess.run(cmd, capture_output=True, text=True, cwd=temp_dir)
++            print("STDOUT:")
++            print(result.stdout)
++            print("STDERR:")
++            print(result.stderr)
++            print("Return code:", result.returncode)
++        except Exception as e:
++            print(f"Error running sphinx-build: {e}")
++
++if __name__ == "__main__":
++    main()
+diff --git a/test_reproduction_simple.py b/test_reproduction_simple.py
+new file mode 100755
+index 000000000..d5e1e1afe
+--- /dev/null
++++ b/test_reproduction_simple.py
+@@ -0,0 +1,65 @@
++#!/usr/bin/env python3
++
++"""Simple script to reproduce the issue with :type: and :rtype: cross-referencing."""
++
++import tempfile
++import os
++import subprocess
++import sys
++
++# Create a test RST file
++test_rst = """
++Test Document
++=============
++
++.. py:class:: mod.A
++
++.. py:class:: mod.submod.A
++
++.. py:currentmodule:: mod.submod
++
++.. py:function:: f()
++
++   :param A a: Should link to mod.submod.A
++   :rtype: A: Should link to mod.submod.A
++"""
++
++def main():
++    # Create temporary directory
++    with tempfile.TemporaryDirectory() as temp_dir:
++        # Write test RST file
++        rst_file = os.path.join(temp_dir, "index.rst")
++        with open(rst_file, "w") as f:
++            f.write(test_rst)
++        
++        # Create conf.py
++        conf_file = os.path.join(temp_dir, "conf.py")
++        with open(conf_file, "w") as f:
++            f.write("""
++extensions = []
++master_doc = 'index'
++""")
++        
++        # Run sphinx-build
++        cmd = [
++            sys.executable, "-m", "sphinx", 
++            "-b", "html", 
++            temp_dir, 
++            os.path.join(temp_dir, "_build")
++        ]
++        
++        print("Running sphinx-build...")
++        print("Command:", " ".join(cmd))
++        
++        try:
++            result = subprocess.run(cmd, capture_output=True, text=True, cwd=temp_dir)
++            print("STDOUT:")
++            print(result.stdout)
++            print("STDERR:")
++            print(result.stderr)
++            print("Return code:", result.returncode)
++        except Exception as e:
++            print(f"Error running sphinx-build: {e}")
++
++if __name__ == "__main__":
++    main()
+diff --git a/tox.ini b/tox.ini
+index dbb705a3a..9f4fc3a32 100644
+--- a/tox.ini
++++ b/tox.ini
+@@ -28,7 +28,7 @@ setenv =
+     PYTHONWARNINGS = all,ignore::ImportWarning:importlib._bootstrap_external,ignore::DeprecationWarning:site,ignore::DeprecationWarning:distutils
+     PYTEST_ADDOPTS = {env:PYTEST_ADDOPTS:} --color yes
+ commands=
+-    python -X dev -m pytest --durations 25 {posargs}
++    python -X dev -m pytest -rA --durations 25 {posargs}
+ 
+ [testenv:flake8]
+ basepython = python3

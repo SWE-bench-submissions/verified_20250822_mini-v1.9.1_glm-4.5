@@ -1,0 +1,169 @@
+diff --git a/django/core/files/locks.py b/django/core/files/locks.py
+index c46b00b905..4938347ea7 100644
+--- a/django/core/files/locks.py
++++ b/django/core/files/locks.py
+@@ -107,9 +107,15 @@ else:
+             return True
+     else:
+         def lock(f, flags):
+-            ret = fcntl.flock(_fd(f), flags)
+-            return ret == 0
++            try:
++                fcntl.flock(_fd(f), flags)
++                return True
++            except OSError:
++                return False
+ 
+         def unlock(f):
+-            ret = fcntl.flock(_fd(f), fcntl.LOCK_UN)
+-            return ret == 0
++            try:
++                fcntl.flock(_fd(f), fcntl.LOCK_UN)
++                return True
++            except OSError:
++                return False
+diff --git a/test_locks_edge_cases.py b/test_locks_edge_cases.py
+new file mode 100644
+index 0000000000..17b2ca8b0a
+--- /dev/null
++++ b/test_locks_edge_cases.py
+@@ -0,0 +1,79 @@
++#!/usr/bin/env python3
++"""
++Test script to verify edge cases for the django/core/files/locks.py fix
++"""
++import os
++import tempfile
++import sys
++
++# Add the django path to sys.path so we can import it
++sys.path.insert(0, '.')
++
++from django.core.files import locks
++
++def test_edge_cases():
++    """Test edge cases for the lock functions"""
++    
++    # Create a temporary file for testing
++    with tempfile.NamedTemporaryFile(delete=False) as temp_file:
++        temp_filename = temp_file.name
++    
++    try:
++        # Test 1: Basic functionality
++        print("Test 1: Basic lock/unlock functionality")
++        with open(temp_filename, 'w') as f:
++            result = locks.lock(f, locks.LOCK_EX)
++            print(f"  lock(f, LOCK_EX): {result}")
++            assert result == True
++            
++            result = locks.unlock(f)
++            print(f"  unlock(f): {result}")
++            assert result == True
++        print("  [PASS] Test 1 passed")
++        
++        # Test 2: Non-blocking lock
++        print("\nTest 2: Non-blocking lock")
++        with open(temp_filename, 'w') as f:
++            result = locks.lock(f, locks.LOCK_EX | locks.LOCK_NB)
++            print(f"  lock(f, LOCK_EX | LOCK_NB): {result}")
++            assert result == True
++            
++            result = locks.unlock(f)
++            print(f"  unlock(f): {result}")
++            assert result == True
++        print("  [PASS] Test 2 passed")
++        
++        # Test 3: Shared lock
++        print("\nTest 3: Shared lock")
++        with open(temp_filename, 'w') as f:
++            result = locks.lock(f, locks.LOCK_SH)
++            print(f"  lock(f, LOCK_SH): {result}")
++            assert result == True
++            
++            result = locks.unlock(f)
++            print(f"  unlock(f): {result}")
++            assert result == True
++        print("  [PASS] Test 3 passed")
++        
++        # Test 4: Multiple operations on same file
++        print("\nTest 4: Multiple operations")
++        with open(temp_filename, 'w') as f:
++            for i in range(3):
++                result = locks.lock(f, locks.LOCK_EX)
++                print(f"  lock attempt {i+1}: {result}")
++                assert result == True
++                
++                result = locks.unlock(f)
++                print(f"  unlock attempt {i+1}: {result}")
++                assert result == True
++        print("  [PASS] Test 4 passed")
++        
++        print("\nAll edge case tests passed! The fix is robust.")
++        
++    finally:
++        # Clean up
++        if os.path.exists(temp_filename):
++            os.unlink(temp_filename)
++
++if __name__ == "__main__":
++    test_edge_cases()
+diff --git a/test_locks_fix.py b/test_locks_fix.py
+new file mode 100644
+index 0000000000..e34f095c0a
+--- /dev/null
++++ b/test_locks_fix.py
+@@ -0,0 +1,54 @@
++#!/usr/bin/env python3
++"""
++Test script to verify the fix for django/core/files/locks.py
++"""
++import os
++import tempfile
++import sys
++
++# Add the django path to sys.path so we can import it
++sys.path.insert(0, '.')
++
++from django.core.files import locks
++
++def test_locks_fix():
++    """Test that lock and unlock functions return correct values"""
++    
++    # Create a temporary file for testing
++    with tempfile.NamedTemporaryFile(delete=False) as temp_file:
++        temp_filename = temp_file.name
++    
++    try:
++        # Test with a real file
++        with open(temp_filename, 'w') as f:
++            print("Testing lock function...")
++            
++            # Test exclusive lock (blocking)
++            result = locks.lock(f, locks.LOCK_EX)
++            print(f"lock(f, LOCK_EX) returned: {result}")
++            assert result == True, f"Expected True, got {result}"
++            
++            # Test unlock
++            result = locks.unlock(f)
++            print(f"unlock(f) returned: {result}")
++            assert result == True, f"Expected True, got {result}"
++            
++            # Test non-blocking lock
++            result = locks.lock(f, locks.LOCK_EX | locks.LOCK_NB)
++            print(f"lock(f, LOCK_EX | LOCK_NB) returned: {result}")
++            assert result == True, f"Expected True, got {result}"
++            
++            # Test unlock again
++            result = locks.unlock(f)
++            print(f"unlock(f) returned: {result}")
++            assert result == True, f"Expected True, got {result}"
++            
++        print("All tests passed! The fix works correctly.")
++        
++    finally:
++        # Clean up
++        if os.path.exists(temp_filename):
++            os.unlink(temp_filename)
++
++if __name__ == "__main__":
++    test_locks_fix()

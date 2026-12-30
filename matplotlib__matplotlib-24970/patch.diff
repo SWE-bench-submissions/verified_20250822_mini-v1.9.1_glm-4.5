@@ -1,0 +1,66 @@
+diff --git a/lib/matplotlib/colors.py b/lib/matplotlib/colors.py
+index 2d3072da04..780e2deaa5 100644
+--- a/lib/matplotlib/colors.py
++++ b/lib/matplotlib/colors.py
+@@ -726,6 +726,9 @@ class Colormap:
+                 np.clip(xa, -1, self.N, out=xa)
+                 xa = xa.astype(int)
+         # Set the over-range indices before the under-range;
++        # Ensure xa can accommodate special index values (256, 257, 258)
++        if xa.dtype.kind in ("u", "i") and xa.dtype.itemsize < 4:
++            xa = xa.astype(int)
+         # otherwise the under-range values get converted to over-range.
+         xa[xa > self.N - 1] = self._i_over
+         xa[xa < 0] = self._i_under
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 0000000000..7df5a3d34e
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,6 @@
++import matplotlib.pyplot as plt
++import numpy as np
++
++print("Testing the issue...")
++plt.get_cmap()(np.empty((0, ), dtype=np.uint8))
++print("Done")
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 0000000000..e702165b5b
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,34 @@
++import matplotlib.pyplot as plt
++import numpy as np
++import warnings
++
++def test_cmap_with_different_dtypes():
++    """Test that the fix works for different input data types"""
++    cmap = plt.get_cmap()
++    
++    # Test cases that should trigger the issue without the fix
++    test_cases = [
++        np.empty((0, ), dtype=np.uint8),
++        np.array([0, 127, 255], dtype=np.uint8),
++        np.array([0, 127, 255], dtype=np.uint16),
++        np.array([-1, 0, 1], dtype=np.int8),
++        np.array([0.0, 0.5, 1.0], dtype=np.float32),
++        np.array([0.0, 0.5, 1.0], dtype=np.float64),
++    ]
++    
++    print("Testing colormap with different data types...")
++    for i, arr in enumerate(test_cases):
++        print(f"Test {i+1}: {arr.dtype} array with shape {arr.shape}")
++        with warnings.catch_warnings(record=True) as w:
++            warnings.simplefilter("always")
++            result = cmap(arr)
++            if w:
++                print(f"  WARNING: {w[0].message}")
++            else:
++                print(f"  OK: No warnings")
++        print(f"  Result shape: {result.shape}, dtype: {result.dtype}")
++    
++    print("All tests completed!")
++
++if __name__ == "__main__":
++    test_cmap_with_different_dtypes()

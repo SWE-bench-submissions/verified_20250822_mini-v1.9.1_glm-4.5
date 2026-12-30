@@ -1,0 +1,109 @@
+diff --git a/src/_pytest/nodes.py b/src/_pytest/nodes.py
+index 560548aea..165dc873e 100644
+--- a/src/_pytest/nodes.py
++++ b/src/_pytest/nodes.py
+@@ -281,6 +281,14 @@ class Node(metaclass=NodeMeta):
+             self.own_markers.append(marker_.mark)
+         else:
+             self.own_markers.insert(0, marker_.mark)
++        # Clear cached xfail evaluation when a marker is added dynamically
++        # This ensures that xfail markers added during test execution are properly evaluated
++        try:
++            from _pytest.skipping import xfailed_key
++            if hasattr(self, "_store") and xfailed_key in self._store:
++                del self._store[xfailed_key]
++        except (AttributeError, KeyError, ImportError):
++            pass
+ 
+     def iter_markers(self, name: Optional[str] = None) -> Iterator[Mark]:
+         """
+diff --git a/src/_pytest/skipping.py b/src/_pytest/skipping.py
+index 335e10996..3485fd85f 100644
+--- a/src/_pytest/skipping.py
++++ b/src/_pytest/skipping.py
+@@ -261,7 +261,12 @@ def pytest_runtest_call(item: Item) -> Generator[None, None, None]:
+ def pytest_runtest_makereport(item: Item, call: CallInfo[None]):
+     outcome = yield
+     rep = outcome.get_result()
+-    xfailed = item._store.get(xfailed_key, None)
++    # Always re-evaluate xfail marks for call phase to handle dynamically added markers
++    if call.when == "call":
++        xfailed = evaluate_xfail_marks(item)
++        item._store[xfailed_key] = xfailed
++    else:
++        xfailed = item._store.get(xfailed_key, None)
+     # unittest special case, see setting of unexpectedsuccess_key
+     if unexpectedsuccess_key in item._store and rep.when == "call":
+         reason = item._store[unexpectedsuccess_key]
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 000000000..971220ef5
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,26 @@
++import pytest
++
++
++def test_xfail_dynamically_added(request):
++    """Test that dynamically added xfail marker works"""
++    mark = pytest.mark.xfail(reason="dynamically added xfail")
++    request.node.add_marker(mark)
++    assert 0
++
++
++def test_xfail_dynamically_added_no_failure(request):
++    """Test that dynamically added xfail marker works when test doesn't fail"""
++    mark = pytest.mark.xfail(reason="dynamically added xfail")
++    request.node.add_marker(mark)
++    assert 1  # This should show as xpass
++
++
++def test_static_xfail():
++    """Test that static xfail still works"""
++    pytest.xfail("static xfail")
++    assert 0
++
++
++def test_no_xfail():
++    """Test that normal tests without xfail still work"""
++    assert 1
+diff --git a/test_other_markers.py b/test_other_markers.py
+new file mode 100644
+index 000000000..e56dd85c8
+--- /dev/null
++++ b/test_other_markers.py
+@@ -0,0 +1,21 @@
++import pytest
++
++
++def test_skip_dynamically_added(request):
++    """Test that dynamically added skip marker works"""
++    mark = pytest.mark.skip(reason="dynamically added skip")
++    request.node.add_marker(mark)
++    assert 0
++
++
++def test_custom_marker_dynamically_added(request):
++    """Test that dynamically added custom marker works"""
++    mark = pytest.mark.custom_marker("test")
++    request.node.add_marker(mark)
++    assert 1
++
++
++@pytest.mark.slow
++def test_static_marker():
++    """Test that static markers still work"""
++    assert 1
+diff --git a/test_reproduce_issue.py b/test_reproduce_issue.py
+new file mode 100644
+index 000000000..2b477f1ee
+--- /dev/null
++++ b/test_reproduce_issue.py
+@@ -0,0 +1,7 @@
++import pytest
++
++
++def test_xfail_test(request):
++    mark = pytest.mark.xfail(reason="xfail")
++    request.node.add_marker(mark)
++    assert 0

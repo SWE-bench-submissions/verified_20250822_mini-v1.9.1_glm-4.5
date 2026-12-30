@@ -1,0 +1,419 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..4e3bc8f77a
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,148 @@
++#!/usr/bin/env python
++"""
++Comprehensive test script to verify the RadioSelect fix works correctly.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++from django.forms import ModelForm
++from django.forms.widgets import RadioSelect, Select
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Define test models
++class BatchData(models.Model):
++    name = models.CharField(max_length=100)
++    
++    class Meta:
++        app_label = 'test'
++
++class TestRunRequired(models.Model):
++    data_file = models.ForeignKey(BatchData, on_delete=models.SET_NULL, null=True, blank=False)
++    
++    class Meta:
++        app_label = 'test'
++
++class TestRunOptional(models.Model):
++    data_file = models.ForeignKey(BatchData, on_delete=models.SET_NULL, null=True, blank=True)
++    
++    class Meta:
++        app_label = 'test'
++
++# Create tables
++from django.db import connection
++from django.core.management.color import no_style
++
++style = no_style()
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(BatchData)
++    schema_editor.create_model(TestRunRequired)
++    schema_editor.create_model(TestRunOptional)
++
++# Create test data
++batch_data = BatchData.objects.create(name="First Data File")
++
++# Test 1: RadioSelect with required field (should NOT have blank option)
++class TestRunRequiredRadioForm(ModelForm):
++    class Meta:
++        model = TestRunRequired
++        fields = ['data_file']
++        widgets = {'data_file': RadioSelect()}
++
++form1 = TestRunRequiredRadioForm()
++html1 = str(form1['data_file'])
++has_blank1 = 'value=""' in html1
++
++print("Test 1: RadioSelect with required field (blank=False)")
++print(f"Has blank option: {has_blank1}")
++print(f"Expected: False")
++print(f"Result: {'PASS' if not has_blank1 else 'FAIL'}")
++print()
++
++# Test 2: Select with required field (should have blank option)
++class TestRunRequiredSelectForm(ModelForm):
++    class Meta:
++        model = TestRunRequired
++        fields = ['data_file']
++        widgets = {'data_file': Select()}
++
++form2 = TestRunRequiredSelectForm()
++html2 = str(form2['data_file'])
++has_blank2 = 'value=""' in html2
++
++print("Test 2: Select with required field (blank=False)")
++print(f"Has blank option: {has_blank2}")
++print(f"Expected: True")
++print(f"Result: {'PASS' if has_blank2 else 'FAIL'}")
++print()
++
++# Test 3: RadioSelect with optional field (should have blank option)
++class TestRunOptionalRadioForm(ModelForm):
++    class Meta:
++        model = TestRunOptional
++        fields = ['data_file']
++        widgets = {'data_file': RadioSelect()}
++
++form3 = TestRunOptionalRadioForm()
++html3 = str(form3['data_file'])
++has_blank3 = 'value=""' in html3
++
++print("Test 3: RadioSelect with optional field (blank=True)")
++print(f"Has blank option: {has_blank3}")
++print(f"Expected: True")
++print(f"Result: {'PASS' if has_blank3 else 'FAIL'}")
++print()
++
++# Test 4: Select with optional field (should have blank option)
++class TestRunOptionalSelectForm(ModelForm):
++    class Meta:
++        model = TestRunOptional
++        fields = ['data_file']
++        widgets = {'data_file': Select()}
++
++form4 = TestRunOptionalSelectForm()
++html4 = str(form4['data_file'])
++has_blank4 = 'value=""' in html4
++
++print("Test 4: Select with optional field (blank=True)")
++print(f"Has blank option: {has_blank4}")
++print(f"Expected: True")
++print(f"Result: {'PASS' if has_blank4 else 'FAIL'}")
++print()
++
++# Summary
++all_passed = (
++    not has_blank1 and  # Test 1: RadioSelect required should NOT have blank
++    has_blank2 and      # Test 2: Select required should have blank
++    has_blank3 and      # Test 3: RadioSelect optional should have blank
++    has_blank4          # Test 4: Select optional should have blank
++)
++
++print("=== SUMMARY ===")
++print(f"All tests passed: {all_passed}")
++if all_passed:
++    print("✅ The fix works correctly and preserves existing behavior!")
++else:
++    print("❌ Some tests failed. The fix needs adjustment.")
++
+diff --git a/django/forms/models.py b/django/forms/models.py
+index dafc11f995..3ade3dc7bd 100644
+--- a/django/forms/models.py
++++ b/django/forms/models.py
+@@ -1185,7 +1185,9 @@ class ModelChoiceField(ChoiceField):
+                  required=True, widget=None, label=None, initial=None,
+                  help_text='', to_field_name=None, limit_choices_to=None,
+                  **kwargs):
+-        if required and (initial is not None):
++        # For RadioSelect widgets, don't show empty_label for required fields
++        # even if initial is None, since radio buttons have an inherent unfilled state
++        if required and (initial is not None or (widget and getattr(widget, 'input_type', None) == 'radio')):
+             self.empty_label = None
+         else:
+             self.empty_label = empty_label
+diff --git a/test_optional_field.py b/test_optional_field.py
+new file mode 100644
+index 0000000000..d17ce00f3d
+--- /dev/null
++++ b/test_optional_field.py
+@@ -0,0 +1,77 @@
++#!/usr/bin/env python
++"""
++Test script to verify that RadioSelect still shows blank option for optional fields.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++from django.forms import ModelForm
++from django.forms.widgets import RadioSelect
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Define test models
++class BatchData(models.Model):
++    name = models.CharField(max_length=100)
++    
++    class Meta:
++        app_label = 'test'
++
++class TestRun(models.Model):
++    data_file = models.ForeignKey(BatchData, on_delete=models.SET_NULL, null=True, blank=True)
++    
++    class Meta:
++        app_label = 'test'
++
++# Create tables
++from django.db import connection
++from django.core.management.color import no_style
++
++style = no_style()
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(BatchData)
++    schema_editor.create_model(TestRun)
++
++# Create test data
++batch_data = BatchData.objects.create(name="First Data File")
++
++# Define form
++class TestRunForm(ModelForm):
++    class Meta:
++        model = TestRun
++        fields = ['data_file']
++        widgets = {'data_file': RadioSelect()}
++
++# Test the form
++form = TestRunForm()
++print("Form field data_file (blank=True on model):")
++print(form['data_file'])
++
++# Check if blank option is present
++field_html = str(form['data_file'])
++if 'value=""' in field_html:
++    print("\nOK: Blank option is present for optional field (expected behavior)")
++else:
++    print("\nISSUE: Blank option is missing for optional field")
++
+diff --git a/test_radioselect_issue.py b/test_radioselect_issue.py
+new file mode 100644
+index 0000000000..ac3771a858
+--- /dev/null
++++ b/test_radioselect_issue.py
+@@ -0,0 +1,78 @@
++#!/usr/bin/env python
++"""
++Test script to reproduce the RadioSelect blank option issue.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++from django.forms import ModelForm
++from django.forms.widgets import RadioSelect
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Define test models
++class BatchData(models.Model):
++    name = models.CharField(max_length=100)
++    
++    class Meta:
++        app_label = 'test'
++
++class TestRun(models.Model):
++    data_file = models.ForeignKey(BatchData, on_delete=models.SET_NULL, null=True, blank=False)
++    
++    class Meta:
++        app_label = 'test'
++
++# Create tables
++from django.db import connection
++from django.core.management.color import no_style
++
++style = no_style()
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(BatchData)
++    schema_editor.create_model(TestRun)
++
++# Create test data
++batch_data = BatchData.objects.create(name="First Data File")
++
++# Define form
++class TestRunForm(ModelForm):
++    class Meta:
++        model = TestRun
++        fields = ['data_file']
++        widgets = {'data_file': RadioSelect()}
++
++# Test the form
++form = TestRunForm()
++print("Form field data_file:")
++print(form['data_file'])
++
++# Check if blank option is present
++field_html = str(form['data_file'])
++if 'value=""' in field_html:
++    print("\nISSUE: Blank option is present even though blank=False on the model field")
++    print("Found blank option with empty value")
++else:
++    print("\nOK: No blank option found")
++
+diff --git a/test_select_widget.py b/test_select_widget.py
+new file mode 100644
+index 0000000000..f1ff48fca0
+--- /dev/null
++++ b/test_select_widget.py
+@@ -0,0 +1,77 @@
++#!/usr/bin/env python
++"""
++Test script to verify that Select widgets still show blank option for required fields.
++"""
++
++import os
++import sys
++import django
++from django.conf import settings
++from django.db import models
++from django.forms import ModelForm
++from django.forms.widgets import Select
++
++# Configure Django settings
++if not settings.configured:
++    settings.configure(
++        DEBUG=True,
++        DATABASES={
++            'default': {
++                'ENGINE': 'django.db.backends.sqlite3',
++                'NAME': ':memory:',
++            }
++        },
++        INSTALLED_APPS=[
++            'django.contrib.contenttypes',
++            'django.contrib.auth',
++        ],
++        SECRET_KEY='test-secret-key',
++        USE_TZ=True,
++    )
++
++django.setup()
++
++# Define test models
++class BatchData(models.Model):
++    name = models.CharField(max_length=100)
++    
++    class Meta:
++        app_label = 'test'
++
++class TestRun(models.Model):
++    data_file = models.ForeignKey(BatchData, on_delete=models.SET_NULL, null=True, blank=False)
++    
++    class Meta:
++        app_label = 'test'
++
++# Create tables
++from django.db import connection
++from django.core.management.color import no_style
++
++style = no_style()
++with connection.schema_editor() as schema_editor:
++    schema_editor.create_model(BatchData)
++    schema_editor.create_model(TestRun)
++
++# Create test data
++batch_data = BatchData.objects.create(name="First Data File")
++
++# Define form with Select widget
++class TestRunFormSelect(ModelForm):
++    class Meta:
++        model = TestRun
++        fields = ['data_file']
++        widgets = {'data_file': Select()}
++
++# Test the form with Select widget
++form = TestRunFormSelect()
++print("Form field data_file with Select widget:")
++print(form['data_file'])
++
++# Check if blank option is present
++field_html = str(form['data_file'])
++if 'value=""' in field_html:
++    print("\nOK: Blank option is present for Select widget (expected behavior)")
++else:
++    print("\nISSUE: Blank option is missing for Select widget")
++

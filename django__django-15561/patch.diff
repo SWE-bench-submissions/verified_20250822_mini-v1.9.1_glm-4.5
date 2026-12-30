@@ -1,0 +1,424 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 0000000000..76c0972284
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,85 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[],
++)
++
++django.setup()
++
++from django.db import connection, models
++from django.db.backends.base.schema import BaseDatabaseSchemaEditor
++
++def test_field_alteration(old_field, new_field, description):
++    with connection.schema_editor() as schema_editor:
++        should_alter = schema_editor._field_should_be_altered(old_field, new_field)
++        print(f"{description}: {should_alter}")
++        return should_alter
++
++# Test 1: Only choices change (should NOT alter)
++print("=== Test 1: Only choices change ===")
++old_field = models.CharField(max_length=255, choices=None)
++old_field.name = 'test_field'
++old_field.set_attributes_from_name('test_field')
++
++new_field = models.CharField(max_length=255, choices=[('A', 'Option A'), ('B', 'Option B')])
++new_field.name = 'test_field'
++new_field.set_attributes_from_name('test_field')
++
++test_field_alteration(old_field, new_field, "Adding choices to field")
++
++# Test 2: Choices modified (should NOT alter)
++old_field2 = models.CharField(max_length=255, choices=[('A', 'Option A')])
++old_field2.name = 'test_field2'
++old_field2.set_attributes_from_name('test_field2')
++
++new_field2 = models.CharField(max_length=255, choices=[('A', 'Option A'), ('B', 'Option B')])
++new_field2.name = 'test_field2'
++new_field2.set_attributes_from_name('test_field2')
++
++test_field_alteration(old_field2, new_field2, "Modifying choices")
++
++# Test 3: Real schema change - max_length (should alter)
++old_field3 = models.CharField(max_length=255)
++old_field3.name = 'test_field3'
++old_field3.set_attributes_from_name('test_field3')
++
++new_field3 = models.CharField(max_length=500)
++new_field3.name = 'test_field3'
++new_field3.set_attributes_from_name('test_field3')
++
++test_field_alteration(old_field3, new_field3, "Changing max_length")
++
++# Test 4: Real schema change - field type (should alter)
++old_field4 = models.CharField(max_length=255)
++old_field4.name = 'test_field4'
++old_field4.set_attributes_from_name('test_field4')
++
++new_field4 = models.TextField()
++new_field4.name = 'test_field4'
++new_field4.set_attributes_from_name('test_field4')
++
++test_field_alteration(old_field4, new_field4, "Changing field type")
++
++# Test 5: Non-database attribute change - help_text (should NOT alter)
++old_field5 = models.CharField(max_length=255, help_text="Old help")
++old_field5.name = 'test_field5'
++old_field5.set_attributes_from_name('test_field5')
++
++new_field5 = models.CharField(max_length=255, help_text="New help")
++new_field5.name = 'test_field5'
++new_field5.set_attributes_from_name('test_field5')
++
++test_field_alteration(old_field5, new_field5, "Changing help_text")
++
++print("\n=== All tests completed ===")
+diff --git a/django/db/backends/base/schema.py b/django/db/backends/base/schema.py
+index 9d6952df21..b9e0edb2e1 100644
+--- a/django/db/backends/base/schema.py
++++ b/django/db/backends/base/schema.py
+@@ -1389,6 +1389,7 @@ class BaseDatabaseSchemaEditor:
+             "related_query_name",
+             "validators",
+             "verbose_name",
++            "choices",
+         ]
+         for attr in non_database_attrs:
+             old_kwargs.pop(attr, None)
+diff --git a/final_test.py b/final_test.py
+new file mode 100644
+index 0000000000..c80193b523
+--- /dev/null
++++ b/final_test.py
+@@ -0,0 +1,91 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[],
++)
++
++django.setup()
++
++from django.db import connection, models
++
++def test_case(description, old_field, new_field, expected_result):
++    with connection.schema_editor() as schema_editor:
++        should_alter = schema_editor._field_should_be_altered(old_field, new_field)
++        status = "✓" if should_alter == expected_result else "✗"
++        print(f"{status} {description}: {should_alter} (expected {expected_result})")
++        return should_alter == expected_result
++
++# Test 1: Only choices change (should NOT alter)
++print("=== Testing choice changes ===")
++old_field1 = models.CharField(max_length=255)
++old_field1.name = 'field1'
++old_field1.set_attributes_from_name('field1')
++
++new_field1 = models.CharField(max_length=255, choices=[('A', 'A'), ('B', 'B')])
++new_field1.name = 'field1'
++new_field1.set_attributes_from_name('field1')
++
++test_case("Adding choices", old_field1, new_field1, False)
++
++# Test 2: Real schema change - max_length (should alter)
++print("\n=== Testing real schema changes ===")
++old_field2 = models.CharField(max_length=255)
++old_field2.name = 'field2'
++old_field2.set_attributes_from_name('field2')
++
++new_field2 = models.CharField(max_length=500)
++new_field2.name = 'field2'
++new_field2.set_attributes_from_name('field2')
++
++test_case("Changing max_length", old_field2, new_field2, True)
++
++# Test 3: Real schema change - field type (should alter)
++old_field3 = models.CharField(max_length=255)
++old_field3.name = 'field3'
++old_field3.set_attributes_from_name('field3')
++
++new_field3 = models.TextField()
++new_field3.name = 'field3'
++new_field3.set_attributes_from_name('field3')
++
++test_case("Changing field type", old_field3, new_field3, True)
++
++# Test 4: Both choices and real change (should alter)
++old_field4 = models.CharField(max_length=255)
++old_field4.name = 'field4'
++old_field4.set_attributes_from_name('field4')
++
++new_field4 = models.CharField(max_length=500, choices=[('A', 'A'), ('B', 'B')])
++new_field4.name = 'field4'
++new_field4.set_attributes_from_name('field4')
++
++test_case("Changing both max_length and choices", old_field4, new_field4, True)
++
++# Test 5: Other non-database attribute change (should NOT alter)
++print("\n=== Testing other non-database attributes ===")
++old_field5 = models.CharField(max_length=255, help_text="Old help")
++old_field5.name = 'field5'
++old_field5.set_attributes_from_name('field5')
++
++new_field5 = models.CharField(max_length=255, help_text="New help")
++new_field5.name = 'field5'
++new_field5.set_attributes_from_name('field5')
++
++test_case("Changing help_text", old_field5, new_field5, False)
++
++print("\n=== Summary ===")
++print("The fix correctly handles:")
++print("- Choice changes: No schema alteration (fixes the issue)")
++print("- Real schema changes: Schema alteration (preserves existing behavior)")
++print("- Other non-database changes: No schema alteration (preserves existing behavior)")
+diff --git a/simple_test.py b/simple_test.py
+new file mode 100644
+index 0000000000..3b996cf5f7
+--- /dev/null
++++ b/simple_test.py
+@@ -0,0 +1,70 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[],
++)
++
++django.setup()
++
++from django.db import connection, models
++
++# Create real field instances
++old_field = models.CharField(max_length=255)
++old_field.name = 'name'
++old_field.set_attributes_from_name('name')
++
++new_field = models.CharField(max_length=255, choices=[('A', 'Option A'), ('B', 'Option B')])
++new_field.name = 'name'
++new_field.set_attributes_from_name('name')
++
++# Test the schema editor
++with connection.schema_editor() as schema_editor:
++    should_alter = schema_editor._field_should_be_altered(old_field, new_field)
++    print(f"_field_should_be_altered result: {should_alter}")
++    
++    if not should_alter:
++        print("✓ SUCCESS: No schema alteration needed for choice changes - fix is working!")
++        print("  This means SQLite will not generate unnecessary SQL for choice changes.")
++    else:
++        print("✗ FAILURE: Schema alteration would be performed for choice changes - fix is not working")
++        print("  This means SQLite would still generate unnecessary SQL for choice changes.")
++    
++    # Let's also verify the deconstructed kwargs
++    _, old_path, old_args, old_kwargs = old_field.deconstruct()
++    _, new_path, new_args, new_kwargs = new_field.deconstruct()
++    
++    print(f"\nOld kwargs: {old_kwargs}")
++    print(f"New kwargs: {new_kwargs}")
++    
++    # After removing non_database_attrs, they should be the same
++    non_database_attrs = [
++        "blank", "db_column", "editable", "error_messages", "help_text",
++        "limit_choices_to", "on_delete", "related_name", "related_query_name",
++        "validators", "verbose_name", "choices"
++    ]
++    
++    old_filtered = old_kwargs.copy()
++    new_filtered = new_kwargs.copy()
++    
++    for attr in non_database_attrs:
++        old_filtered.pop(attr, None)
++        new_filtered.pop(attr, None)
++    
++    print(f"Old filtered kwargs: {old_filtered}")
++    print(f"New filtered kwargs: {new_filtered}")
++    
++    if old_filtered == new_filtered:
++        print("✓ Filtered kwargs are identical - confirming the fix works correctly")
++    else:
++        print("✗ Filtered kwargs differ - there may be an issue with the fix")
+diff --git a/test_choices_migration.py b/test_choices_migration.py
+new file mode 100644
+index 0000000000..1c9d57f177
+--- /dev/null
++++ b/test_choices_migration.py
+@@ -0,0 +1,41 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[],
++)
++
++django.setup()
++
++from django.db import connection, models
++from django.db.backends.base.schema import BaseDatabaseSchemaEditor
++from django.db.backends.sqlite3.schema import DatabaseSchemaEditor
++
++# Create test fields
++old_field = models.CharField(max_length=255, choices=None)
++old_field.name = 'test_field'
++old_field.set_attributes_from_name('test_field')
++
++new_field = models.CharField(max_length=255, choices=[('A', 'Option A'), ('B', 'Option B')])
++new_field.name = 'test_field'
++new_field.set_attributes_from_name('test_field')
++
++# Test the schema editor
++with connection.schema_editor() as schema_editor:
++    print("SQLite schema editor _field_should_be_altered:", schema_editor._field_should_be_altered(old_field, new_field))
++    
++    # Let's also see what attributes are considered different
++    _, old_path, old_args, old_kwargs = old_field.deconstruct()
++    _, new_path, new_args, new_kwargs = new_field.deconstruct()
++    print("Old kwargs:", old_kwargs)
++    print("New kwargs:", new_kwargs)
+diff --git a/test_migration_sql.py b/test_migration_sql.py
+new file mode 100644
+index 0000000000..da12a3e8b7
+--- /dev/null
++++ b/test_migration_sql.py
+@@ -0,0 +1,95 @@
++import os
++import sys
++import django
++from django.conf import settings
++
++# Configure Django settings
++settings.configure(
++    DEBUG=True,
++    DATABASES={
++        'default': {
++            'ENGINE': 'django.db.backends.sqlite3',
++            'NAME': ':memory:',
++        }
++    },
++    INSTALLED_APPS=[],
++)
++
++django.setup()
++
++from django.db import connection, migrations, models
++from django.db.migrations.state import ProjectState, ModelState
++
++# Create initial state with a model without choices
++initial_state = ProjectState()
++initial_state.add_model(ModelState(
++    app_label='test_app',
++    name='TestModel',
++    fields=[
++        ('id', models.AutoField(primary_key=True)),
++        ('name', models.CharField(max_length=255)),
++    ],
++))
++
++# Create target state with the same model but with choices added
++target_state = ProjectState()
++target_state.add_model(ModelState(
++    app_label='test_app',
++    name='TestModel',
++    fields=[
++        ('id', models.AutoField(primary_key=True)),
++        ('name', models.CharField(max_length=255, choices=[('A', 'Option A'), ('B', 'Option B')])),
++    ],
++))
++
++# Generate migration
++from django.db.migrations.autodetector import MigrationAutodetector
++autodetector = MigrationAutodetector(initial_state, target_state)
++changes = autodetector._detect_changes()
++
++if changes:
++    migration = changes['test_app'][0]
++    print("Generated migration operations:")
++    for operation in migration.operations:
++        print(f"  - {operation.__class__.__name__}: {operation}")
++    
++    # Test if the operation would actually generate SQL
++    from django.db.backends.sqlite3.schema import DatabaseSchemaEditor
++    
++    # Create a simple model class for testing
++    class TestModel:
++        class _meta:
++            db_table = 'test_app_testmodel'
++            
++        def __init__(self, name, choices=None):
++            self.name = name
++            self.choices = choices
++            self.column = name
++            self.max_length = 255
++            
++        def get_attname_column(self):
++            return (self.name, self.name)
++            
++        def db_parameters(self, connection):
++            return {'type': 'VARCHAR(255)'}
++            
++        def deconstruct(self):
++            kwargs = {'max_length': self.max_length}
++            if self.choices:
++                kwargs['choices'] = self.choices
++            return ('django.db.models.CharField', [], kwargs)
++    
++    # Test the AlterField operation directly
++    old_field = TestModel('name', choices=None)
++    new_field = TestModel('name', choices=[('A', 'Option A'), ('B', 'Option B')])
++    
++    with connection.schema_editor() as schema_editor:
++        should_alter = schema_editor._field_should_be_altered(old_field, new_field)
++        print(f"\n_field_should_be_altered result: {should_alter}")
++        
++        if not should_alter:
++            print("✓ No schema alteration needed for choice changes - fix is working!")
++        else:
++            print("✗ Schema alteration would be performed for choice changes - fix is not working")
++else:
++    print("No changes detected")

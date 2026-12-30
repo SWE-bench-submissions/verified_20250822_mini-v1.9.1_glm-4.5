@@ -1,0 +1,126 @@
+diff --git a/comprehensive_test.py b/comprehensive_test.py
+new file mode 100644
+index 000000000..d5848d22e
+--- /dev/null
++++ b/comprehensive_test.py
+@@ -0,0 +1,49 @@
++from sklearn.preprocessing import StandardScaler
++from sklearn.base import clone
++import numpy as np
++
++print("=== Test 1: Normal estimator cloning (should work) ===")
++try:
++    scaler = StandardScaler(with_mean=True, with_std=False)
++    cloned_scaler = clone(scaler)
++    print("SUCCESS:", cloned_scaler)
++    print("Original params:", scaler.get_params())
++    print("Cloned params:", cloned_scaler.get_params())
++except Exception as e:
++    print("ERROR:", e)
++
++print("\n=== Test 2: Cloning with estimator class as parameter (should now work) ===")
++try:
++    result = clone(StandardScaler(with_mean=StandardScaler))
++    print("SUCCESS:", result)
++    print("with_mean parameter is class:", result.get_params()['with_mean'])
++except Exception as e:
++    print("ERROR:", e)
++
++print("\n=== Test 3: Cloning with mixed parameters (some classes, some instances) ===")
++try:
++    scaler_instance = StandardScaler(with_mean=False)
++    result = clone(StandardScaler(with_mean=StandardScaler, with_std=scaler_instance))
++    print("SUCCESS:", result)
++    print("with_mean (class):", result.get_params()['with_mean'])
++    print("with_std (instance):", result.get_params()['with_std'])
++except Exception as e:
++    print("ERROR:", e)
++
++print("\n=== Test 4: Cloning with non-estimator objects ===")
++try:
++    result = clone(StandardScaler(with_mean=np.array([1, 2, 3])))
++    print("SUCCESS:", result)
++    print("with_mean (array):", result.get_params()['with_mean'])
++except Exception as e:
++    print("ERROR:", e)
++
++print("\n=== Test 5: Cloning list of estimators ===")
++try:
++    estimators = [StandardScaler(with_mean=True), StandardScaler(with_mean=StandardScaler)]
++    cloned_list = clone(estimators)
++    print("SUCCESS:", cloned_list)
++    print("First item:", cloned_list[0])
++    print("Second item (with class param):", cloned_list[1])
++except Exception as e:
++    print("ERROR:", e)
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 000000000..d30a67761
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,11 @@
++from sklearn.preprocessing import StandardScaler
++from sklearn.base import clone
++
++# This should fail with the current implementation
++try:
++    result = clone(StandardScaler(with_mean=StandardScaler))
++    print("SUCCESS: Clone worked!")
++    print("Result:", result)
++except Exception as e:
++    print("ERROR:", e)
++    print("This confirms the issue exists.")
+diff --git a/sklearn/base.py b/sklearn/base.py
+index 56ffb18bf..34998270c 100644
+--- a/sklearn/base.py
++++ b/sklearn/base.py
+@@ -48,7 +48,7 @@ def clone(estimator, safe=True):
+     # XXX: not handling dictionaries
+     if estimator_type in (list, tuple, set, frozenset):
+         return estimator_type([clone(e, safe=safe) for e in estimator])
+-    elif not hasattr(estimator, 'get_params'):
++    elif not hasattr(estimator, 'get_params') or isinstance(estimator, type):
+         if not safe:
+             return copy.deepcopy(estimator)
+         else:
+diff --git a/test_safe_parameter.py b/test_safe_parameter.py
+new file mode 100644
+index 000000000..78bfa9eb9
+--- /dev/null
++++ b/test_safe_parameter.py
+@@ -0,0 +1,35 @@
++from sklearn.preprocessing import StandardScaler
++from sklearn.base import clone
++import numpy as np
++
++print("=== Test: Safe parameter behavior ===")
++
++# Test with safe=True (default) - should work for estimator classes
++try:
++    result = clone(StandardScaler(with_mean=StandardScaler), safe=True)
++    print("SUCCESS with safe=True:", result)
++except Exception as e:
++    print("ERROR with safe=True:", e)
++
++# Test with safe=False - should work for estimator classes
++try:
++    result = clone(StandardScaler(with_mean=StandardScaler), safe=False)
++    print("SUCCESS with safe=False:", result)
++except Exception as e:
++    print("ERROR with safe=False:", e)
++
++# Test with non-estimator and safe=True - should raise error
++try:
++    result = clone("not an estimator", safe=True)
++    print("UNEXPECTED SUCCESS with non-estimator and safe=True")
++except TypeError as e:
++    print("EXPECTED ERROR with non-estimator and safe=True:", e)
++except Exception as e:
++    print("UNEXPECTED ERROR with non-estimator and safe=True:", e)
++
++# Test with non-estimator and safe=False - should work (deep copy)
++try:
++    result = clone("not an estimator", safe=False)
++    print("SUCCESS with non-estimator and safe=False:", result)
++except Exception as e:
++    print("ERROR with non-estimator and safe=False:", e)

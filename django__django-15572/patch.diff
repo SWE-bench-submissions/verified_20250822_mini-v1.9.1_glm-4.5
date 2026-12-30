@@ -1,0 +1,33 @@
+diff --git a/django/template/autoreload.py b/django/template/autoreload.py
+index 84c8554165..0dd0e2bfc6 100644
+--- a/django/template/autoreload.py
++++ b/django/template/autoreload.py
+@@ -17,16 +17,16 @@ def get_template_directories():
+         if not isinstance(backend, DjangoTemplates):
+             continue
+ 
+-        items.update(cwd / to_path(dir) for dir in backend.engine.dirs)
++        for dir in backend.engine.dirs:
++            if dir:
++                items.add(cwd / to_path(dir))
+ 
+         for loader in backend.engine.template_loaders:
+             if not hasattr(loader, "get_dirs"):
+                 continue
+-            items.update(
+-                cwd / to_path(directory)
+-                for directory in loader.get_dirs()
+-                if not is_django_path(directory)
+-            )
++            for directory in loader.get_dirs():
++                if directory and not is_django_path(directory):
++                    items.add(cwd / to_path(directory))
+     return items
+ 
+ 
+diff --git a/some_app/models.py b/some_app/models.py
+new file mode 100644
+index 0000000000..e69de29bb2
+diff --git a/templates/test.html b/templates/test.html
+new file mode 100644
+index 0000000000..e69de29bb2
